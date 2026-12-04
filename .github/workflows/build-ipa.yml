@@ -77,7 +77,8 @@ jobs:
             -scheme CabinPlay \
             -configuration Release \
             -destination "platform=iOS Simulator,id=$UDID" \
-            -derivedDataPath build-test
+            -derivedDataPath build-test \
+            ENABLE_TESTABILITY=YES
 
       - name: Check app bundle contents
         run: |
