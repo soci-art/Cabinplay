@@ -7,6 +7,9 @@
 import XCTest
 @testable import CabinPlay
 
+/// UpdateChecker 是 @MainActor 类，它的静态方法跟着被主演员隔离，
+/// 测试类不同样标 @MainActor 就调不到（构建 #36 实证）。
+@MainActor
 final class UpdateCheckerTests: XCTestCase {
 
     /// 标记在正文末尾（正常发版的样子）→ 读出版本与构建号。
