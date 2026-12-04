@@ -28,7 +28,12 @@ struct SettingsView: View {
     @State private var cacheBytes: Int64 = 0
 
     private var versionText: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.5"
+        // 版本号后面带上构建号（如 0.1.5（2）），不写「构建」二字
+        // （Grace 2026-12-05 定）。以前只显版本号，同版换了构建
+        // 在设置页看不出来。
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.5"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""
+        return build.isEmpty ? version : "\(version)（\(build)）"
     }
 
     var body: some View {
@@ -90,9 +95,17 @@ struct SettingsView: View {
                     case .checking:
                         Text("正在检查…").foregroundStyle(.secondary)
                     case .upToDate:
-                        Text("已是最新").foregroundStyle(.secondary)
+                        // 「已是最新」旁边保留检查按钮：查到的可能是
+                        // 缓存里的旧结果，常驻按钮才能手动再查一次
+                        // （2026-12-05 实证：刚换完构建时查到旧标记，
+                        // 没按钮就没法重试）。
+                        HStack(spacing: 10) {
+                            Text("已是最新").foregroundStyle(.secondary)
+                            Button("检查更新") { Task { await updateChecker.check() } }
+                                .foregroundStyle(Color.sunsetAccent)
+                        }
                     case .available(let version, let build, _, _):
-                        Text(build.map { "有新版 \(version)（构建 \($0)）" } ?? "有新版本 \(version)")
+                        Text(build.map { "有新版 \(version)（\($0)）" } ?? "有新版本 \(version)")
                             .foregroundStyle(Color.sunsetAccent)
                     }
                 }
