@@ -4,7 +4,7 @@ CabinPlay — 第三方声明
 本项目的无线 CarLife 输出（CabinPlay-iOS/CabinPlay/CarLifeOutput.swift）
 参考并移植自 CarLife 协议的开源实现，遵循 AGPL-3.0-only：
   - CarWithin（作者 xmz28）：https://github.com/xmz28/CarWithin
-  - 其上游 OpenXPlay-Stream 的 kotlin/carlife 实现
+  - 其上游 OpenXPlay-Stream 的 kotlin/carlife 实现（移植底本见 CarWithin 仓库；本仓库曾存一份副本，已于 2026-12 移除）
 
 移植时做了以下修改：
   - 设备信息与认证哈希的品牌字段改为 CabinPlay；
