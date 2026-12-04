@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
 // CarLinkFlow 纯逻辑测试：候选顺序、同候选重试、命中收手、本机地址失效
-// 中止。时间参数全部压到毫秒级，跑起来不到一秒。
+// 中止。重试间隔等时间参数压到毫秒级；但换候选的间隔在流程里写死
+// 1 秒，预算必须留得比它大，走完候选的两个用例实际要跑 1 秒出头
+//（构建 #37 实证：预算 0.5 秒时第二候选还没轮到就被预算检查掐了）。
 
 import XCTest
 @testable import CabinPlay
@@ -13,7 +15,7 @@ final class CarLinkFlowTests: XCTestCase {
         CarLinkFlow.Config(maxAttemptsPerCandidate: attempts,
                            retryGap: 0.02,
                            attemptTimeout: 0.05,
-                           budget: 0.5)
+                           budget: 5)
     }
 
     /// 候选依次试完、无一命中 → 整轮放弃，tried 就是全部候选。
