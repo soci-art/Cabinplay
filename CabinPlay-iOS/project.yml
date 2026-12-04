@@ -60,6 +60,11 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: top.cabinplay.yyds.tests
         GENERATE_INFOPLIST_FILE: YES
+        # 测试目标自己没有头文件搜索路径：@testable 导入 App 模块时，
+        # 依赖扫描会拿测试目标的设置去扫 App 的桥接头，找不到
+        # generated/ 里的 oxp_clink_ios.h（构建 #33/#35 实证）。与 App
+        # 目标同款补上。
+        HEADER_SEARCH_PATHS: ["$(SRCROOT)/generated", "$(SRCROOT)/CabinPlay/LocalCarPlay"]
 
 schemes:
   CabinPlay:
