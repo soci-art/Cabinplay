@@ -212,6 +212,12 @@ struct DashboardView: View {
                 .disabled(manualSaveDisabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            Divider()
+            row {
+                Text("填车机wifi名字和密码")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 

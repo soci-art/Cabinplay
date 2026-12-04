@@ -80,7 +80,7 @@ struct CarLifeView: View {
                 } header: {
                     Text("Wi-Fi 名称和密码（手填）")
                 } footer: {
-                    Text("本机 CarPlay 启动时要把当前 Wi-Fi 的名字和密码报给系统，画面才连得过来。这是 CarLife 自己的一份，跟 Carlink 那份分开存。一个网络填一次就行。")
+                    Text("填车机wifi名字和密码")
                 }
 
                 Section("车机") {
