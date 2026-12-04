@@ -14,6 +14,10 @@ pub trait PlaceholderVideo: Send + Sync {
     fn fps(&self) -> u32;
 }
 
+/// 占位片文件在本 crate 的 resources/ 里（2026-12-04 从已删的
+/// kotlin 树搬入：此前 include 路径跨树指着 kotlin/clink 的资源目录，
+/// 删树时没查 Rust 的 include_bytes! 引用，构建当场断掉——这六个文件
+/// 是生产依赖，不是底本，别再当死重量清）。
 /// 占位片备齐的尺寸，与应用层自动分辨率阶梯一一对应。占位帧不是可有
 /// 可无的填充：车机进入「已连接，正在输出」后、本机 CarPlay 还没回连
 /// 的等待期里，链路上唯一的画面数据就是占位帧——2026-11-26 真机实
@@ -27,15 +31,15 @@ fn avc_clip_bytes(width: u32, height: u32) -> Option<&'static [u8]> {
     Some(match (width, height) {
         (1920, 1080) => include_bytes!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../kotlin/clink/src/main/resources/placeholder-1920x1080.h264"
+            "/resources/placeholder-1920x1080.h264"
         )),
         (1280, 720) => include_bytes!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../kotlin/clink/src/main/resources/placeholder-1280x720.h264"
+            "/resources/placeholder-1280x720.h264"
         )),
         (854, 480) => include_bytes!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../kotlin/clink/src/main/resources/placeholder-854x480.h264"
+            "/resources/placeholder-854x480.h264"
         )),
         _ => return None,
     })
@@ -45,15 +49,15 @@ fn hevc_clip_bytes(width: u32, height: u32) -> Option<&'static [u8]> {
     Some(match (width, height) {
         (1920, 1080) => include_bytes!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../kotlin/clink/src/main/resources/placeholder-1920x1080.h265"
+            "/resources/placeholder-1920x1080.h265"
         )),
         (1280, 720) => include_bytes!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../kotlin/clink/src/main/resources/placeholder-1280x720.h265"
+            "/resources/placeholder-1280x720.h265"
         )),
         (854, 480) => include_bytes!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../kotlin/clink/src/main/resources/placeholder-854x480.h265"
+            "/resources/placeholder-854x480.h265"
         )),
         _ => return None,
     })
