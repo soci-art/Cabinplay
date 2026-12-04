@@ -80,7 +80,7 @@ struct CarLifeView: View {
                 } header: {
                     Text("Wi-Fi 名称和密码（手填）")
                 } footer: {
-                    Text("填车机wifi名字和密码")
+                    Text("填手机和车机连在一起的那个wifi的名字和密码，手机连车机、车机连手机都可以")
                 }
 
                 Section("车机") {
