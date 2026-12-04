@@ -33,7 +33,7 @@ struct SettingsView: View {
         // 在设置页看不出来。
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.5"
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""
-        return build.isEmpty ? version : "\(version)((build))"
+        return build.isEmpty ? version : "\(version)(\(build))"
     }
 
     var body: some View {
@@ -105,7 +105,7 @@ struct SettingsView: View {
                                 .foregroundStyle(Color.sunsetAccent)
                         }
                     case .available(let version, let build, _, _):
-                        Text(build.map { "有新版 \(version)(($0))" } ?? "有新版本 \(version)")
+                        Text(build.map { "有新版 \(version)(\($0))" } ?? "有新版本 \(version)")
                             .foregroundStyle(Color.sunsetAccent)
                     }
                 }

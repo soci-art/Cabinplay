@@ -275,7 +275,7 @@ struct ContentView: View {
             }
         } message: {
             if case .available(let version, let build, _, _) = updateChecker.status {
-                Text("CabinPlay \(version)\(build.map { "(($0))" } ?? "") 已发布，你现在用的是 \(updateChecker.currentVersion)。点「去更新」跳到设置页下载新版，下载完照常用签名工具安装。")
+                Text("CabinPlay \(version)\(build.map { "(\($0))" } ?? "") 已发布，你现在用的是 \(updateChecker.currentVersion)。点「去更新」跳到设置页下载新版，下载完照常用签名工具安装。")
             }
         }
         .onAppear {
