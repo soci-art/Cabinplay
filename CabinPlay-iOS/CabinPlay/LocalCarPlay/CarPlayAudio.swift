@@ -9,6 +9,9 @@ private final class AudioDatagramPort {
     let port: UInt16
     private var source: DispatchSourceRead?
     var onPacket: ((Data) -> Void)?
+    /// 接收缓冲只备一份反复用：本口的读事件只在传入的串行队列上
+    /// 跑、不会重入，每包新建 64 KB 空数组是纯浪费（整趟车每秒几百次）。
+    private var packetBytes = [UInt8](repeating: 0, count: 65536)
     init(queue: DispatchQueue, peerAddress: String) throws {
         let fd = socket(AF_INET, SOCK_DGRAM, 0)
         guard fd >= 0 else { throw POSIXError(.EIO) }
@@ -27,13 +30,12 @@ private final class AudioDatagramPort {
         source.setEventHandler { [weak self] in
             guard let self else { return }
             // Bound the work per dispatch so media cannot starve control traffic.
-            var bytes = [UInt8](repeating: 0, count: 65536)
             for _ in 0..<32 {
                 var peer = sockaddr_in(); var size = socklen_t(MemoryLayout<sockaddr_in>.size)
-                let length = withUnsafeMutablePointer(to: &peer) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { recvfrom(fd, &bytes, 65536, 0, $0, &size) } }
+                let length = withUnsafeMutablePointer(to: &peer) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { recvfrom(fd, &self.packetBytes, self.packetBytes.count, 0, $0, &size) } }
                 guard length > 0 else { break }
                 guard peer.sin_addr.s_addr == allowed.s_addr else { continue }
-                self.onPacket?(Data(bytes.prefix(length)))
+                self.onPacket?(Data(self.packetBytes.prefix(length)))
             }
         }
         source.setCancelHandler { close(fd) }; source.resume()
@@ -99,7 +101,6 @@ final class CarPlayAudio {
     /// 本实例对应的 CarPlay 流类型（100/101/102），由 CarPlayMedia
     /// Session 建实例时回填；主流 102 停时据此打累计包数日志。
     var streamType: Int?
-    var onBrowserAudio: ((AVAudioPCMBuffer, UInt64) -> Void)?
     /// 编码音频 tap（仅主流 AAC）：在解码前截一份裸 AAC 访问单元与主机
     /// 微秒时间戳，供音频桥多喂一份给车机；原解码→扬声器路径不动。
     var onEncodedAudio: ((Data, UInt64) -> Void)?
@@ -131,8 +132,8 @@ final class CarPlayAudio {
             if let lastTimestamp, Int32(bitPattern: packet.timestamp &- lastTimestamp) <= 0 { latePackets += 1; return }
             lastTimestamp = packet.timestamp
             // 音频桥 tap：解码前把裸 AAC 访问单元多喂一份出去（送车机），
-            // 时间戳与浏览器音频共用 browserTimestamp 锚点。扬声器路径
-            // 在下面照常走，一行不动。
+            // 时间戳走 browserTimestamp 锚点换算。扬声器路径在下面
+            // 照常走，一行不动。
             if let onEncodedAudio {
                 onEncodedAudio(packet.samples, browserTimestamp(packet.timestamp, arrival: arrival))
             }
@@ -140,11 +141,7 @@ final class CarPlayAudio {
             // 车机自己在放这条声音：解码保持编解码器状态，但不起本机引擎。
             // 只让 102（媒体流）让位；101（语音/提示）车机那边没有通道，
             // 必须留在本机播。
-            if Self.carPlaysAudio, streamType == 102, onBrowserAudio == nil { return }
-            if let onBrowserAudio {
-                onBrowserAudio(buffer, browserTimestamp(packet.timestamp, arrival: arrival))
-                return
-            }
+            if Self.carPlaysAudio, streamType == 102 { return }
             let frames = Int(buffer.frameLength)
             guard queuedFrames + frames <= format.sampleRate * 2 else { overflowPackets += 1; return }
             if !playing {

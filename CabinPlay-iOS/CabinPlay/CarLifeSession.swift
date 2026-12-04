@@ -72,7 +72,9 @@ final class CarLifeSession: ObservableObject {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             let stamp = DateFormatter.logFormatterMillis.string(from: Date())
-            let tag = Self.levelTag(line)
+            // 级别判定与 CarLink 共用 ContentView 那一份，别再各维护
+            // 一张关键词表（两份曾经漂移过：同一句日志两边级别不同）。
+            let tag = ContentView.levelTag(line)
             let formatted = "[\(stamp)] \(tag) \(line)"
             self.logLines.append(formatted)
             // 与 CarLink 同口径：保头 300 + 保尾 900。
@@ -87,18 +89,6 @@ final class CarLifeSession: ObservableObject {
                 LogArchive.shared.append(scope: "carlife", line: summaryLine)
             }
         }
-    }
-
-    static func levelTag(_ line: String) -> String {
-        if line.contains("失败") || line.contains("错误") || line.contains("拒绝")
-            || line.contains("断开") || line.contains("超时") || line.contains("不受支持") {
-            return "[E]"
-        }
-        if line.contains("等待") || line.contains("重连") || line.contains("降档")
-            || line.contains("暂停") || line.contains("丢弃") || line.contains("迟到") {
-            return "[W]"
-        }
-        return "[I]"
     }
 
     /// CarLife 的阶段耗时（监听→车机 TCP→认证→请求画面→首帧→画中画）。
@@ -283,6 +273,10 @@ final class CarLifeSession: ObservableObject {
             if line.contains("暂停了画面") {
                 DispatchQueue.main.async { self.pausedByCar = true }
             }
+            // 降档只认传输层断开：协议错误（车机发了畸形包）在输出层
+            // 报的是另一句状态文案，不会走到这里——降档的前提是「分
+            // 辨率带不动」，协议错误与此无关，不能把一轮一次的降档
+            // 机会白白烧掉。
             if line.contains("已断开"), self.streamingStartedAt != nil, !self.userStopped {
                 self.downgradeIfNeeded()
             }
@@ -299,7 +293,9 @@ final class CarLifeSession: ObservableObject {
             // 要等旁路解码的首帧进显示层才算，旁路已随画中画脱钩去掉；
             // 现在画中画开与关，出画都走这一条，不再分叉。
             self.local.previewDidDisplayFirstFrame()
-            DispatchQueue.main.async { self.keepAliveActive = self.local.keepAliveActive }
+            // 车机单方面暂停后恢复也单方面来：出画了就把「暂停了」
+            // 标记清掉，不清它只在启动/停止时归零，页面会一直挂着。
+            DispatchQueue.main.async { self.keepAliveActive = self.local.keepAliveActive; self.pausedByCar = false }
             self.markStreaming()
             self.startPictureInPicture()
         }

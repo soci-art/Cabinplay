@@ -151,30 +151,8 @@ struct DashboardView: View {
                 || !(LocalCarPlaySession.pairedPassword(for: ssid) ?? "").isEmpty)
     }
 
-    // MARK: 分区（灰色小标题＋白色卡片，与设置页原样同款）
-
-    private func section<Content: View>(title: String,
-                                        @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title)
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .padding(.leading, 16)
-            content()
-        }
-    }
-
-    private func card<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        VStack(spacing: 0, content: content)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 4)
-            .background(Color.cardBackground, in: RoundedRectangle(cornerRadius: 20))
-    }
-
-    private func row<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        content()
-            .padding(.vertical, 11)
-    }
+    // MARK: 分区（section/card/row 与设置页共用一份，定义在
+    // SettingsView.swift 文件作用域；这里只留本页独有的选择器行）
 
     /// 选择器行：行名是普通黑字，右边是系统原生菜单式选择器（只显
     /// 当前值＋上下小箭头，落日橙），点开的菜单与表单页时一模一样。
@@ -354,13 +332,15 @@ struct DashboardView: View {
                 .font(.footnote.weight(.medium))
                 .foregroundStyle(.primary)
             if pinEntryVisible {
-                TextField("车机屏幕上的 6 位配对码", text: $blePinField)
+                TextField("车机屏幕上的配对码", text: $blePinField)
                     .keyboardType(.numberPad)
                     .focused($blePinFocused)
                     .submitLabel(.done)
                     .onSubmit { blePinFocused = false }
                     .onChange(of: blePinField) { _, newValue in
-                        if newValue.count >= 6 { blePinFocused = false }
+                        // 配对码核心支持 4–8 位：输满最长的 8 位才收键盘，
+                        // 短码靠点「连接车机」提交，别在 6 位就把人截住。
+                        if newValue.count >= 8 { blePinFocused = false }
                     }
                     .font(.title3.monospaced())
                     .padding(.horizontal, 10)
@@ -400,7 +380,7 @@ struct DashboardView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(Color.sunsetAccent)
-                .disabled(!bleFound || (pinEntryVisible && blePinField.count != 6))
+                .disabled(!bleFound || (pinEntryVisible && !(4...8).contains(blePinField.count)))
             }
             if !bleFound {
                 Text("先点「开始探测」，等上面显示发现车机，再连接")

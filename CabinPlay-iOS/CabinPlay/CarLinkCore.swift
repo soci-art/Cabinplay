@@ -29,9 +29,6 @@ final class CarLinkCore {
     var onLog: ((String) -> Void)?
     var onState: ((State) -> Void)?
     var onTouch: ((UInt32, Double, Double, Bool) -> Void)?
-    /// 校准捕获回调：捕获模式下核心只报原始坐标（触控面归一化）走
-    /// 这里，正常触控通道（onTouch）同时静默，绝不转发给 iOS。
-    var onTouchCapture: ((Double, Double) -> Void)?
     var onKey: ((UInt32, Bool) -> Void)?
 
     private(set) var running = false
@@ -71,11 +68,6 @@ final class CarLinkCore {
             let core = Unmanaged<CarLinkCore>.fromOpaque(context).takeUnretainedValue()
             // 车机触摸回送本机 CarPlay 会话（由 ContentView 接到 LocalCarPlaySession）。
             core.onMain { core.onTouch?(screen, x, y, pressed != 0) }
-        }
-        callbacks.on_touch_capture = { context, x, y in
-            guard let context else { return }
-            let core = Unmanaged<CarLinkCore>.fromOpaque(context).takeUnretainedValue()
-            core.onTouchCapture?(x, y)
         }
         callbacks.on_key = { context, code, down in
             guard let context else { return }
@@ -226,32 +218,3 @@ final class CarLinkCore {
     }
 }
 
-/// Local IPv4 addresses, so the CarLink form can prefill the one that sits on
-/// the head unit's Wi-Fi network.
-enum LocalNetwork {
-    static func ipv4Addresses() -> [String] {
-        var head: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&head) == 0, let first = head else { return [] }
-        defer { freeifaddrs(head) }
-        var result: [String] = []
-        var cursor = first
-        while true {
-            let interface = cursor.pointee
-            if let address = interface.ifa_addr, address.pointee.sa_family == UInt8(AF_INET) {
-                let name = String(cString: interface.ifa_name)
-                if name.hasPrefix("en") || name.hasPrefix("bridge") {
-                    let raw = address.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee.sin_addr }
-                    var text = in_addr()
-                    text.s_addr = raw.s_addr
-                    let buffer = UnsafeMutablePointer<CChar>.allocate(capacity: 16)
-                    defer { buffer.deallocate() }
-                    inet_ntop(AF_INET, &text, buffer, 16)
-                    result.append(String(cString: buffer))
-                }
-            }
-            guard let next = interface.ifa_next else { break }
-            cursor = next
-        }
-        return result
-    }
-}

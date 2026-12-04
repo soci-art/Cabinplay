@@ -47,6 +47,8 @@ targets:
       - sdk: UniformTypeIdentifiers.framework
 
   # 单元测试：CarLinkFlow 是纯逻辑（不依赖 SwiftUI/网络），最值得先测住。
+  # 方案写死带测试目标：流水线里 xcodebuild test 靠它才知道测谁（2026-12-04
+  # 审查第 23 条——此前流水线从不跑测试，测试写了等于没写）。
   CabinPlayTests:
     type: bundle.unit-test
     platform: iOS
@@ -58,3 +60,12 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: top.cabinplay.yyds.tests
         GENERATE_INFOPLIST_FILE: YES
+
+schemes:
+  CabinPlay:
+    build:
+      targets:
+        CabinPlay: all
+    test:
+      targets:
+        - CabinPlayTests

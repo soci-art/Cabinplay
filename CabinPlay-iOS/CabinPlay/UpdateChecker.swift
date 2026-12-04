@@ -52,7 +52,7 @@ final class UpdateChecker: ObservableObject {
     private var downloadTask: Task<Void, Never>?
 
     var currentVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.3"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.4"
     }
 
     var currentBuild: Int {
@@ -109,9 +109,15 @@ final class UpdateChecker: ObservableObject {
                 let asset = Self.parseAsset(from: object)
                 status = .available(version: remote, build: remoteBuild, pageURL: pageURL, asset: asset)
                 // 以前下好的就是这一版（版本＋构建号都对上）→ 直接显示已下载。
-                let stored = UserDefaults.standard.string(forKey: Self.downloadedVersionKey)
-                downloadState = (stored == Self.stamp(version: remote, build: remoteBuild)
-                                 && downloadedFileURL != nil) ? .downloaded : .none
+                // 下载进行中时不许走到这一步重写状态：回前台的自动检查
+                // 会冲掉进度与取消按钮（下载任务本身还在跑）。
+                if case .downloading = downloadState {
+                    // 保持下载中状态不动
+                } else {
+                    let stored = UserDefaults.standard.string(forKey: Self.downloadedVersionKey)
+                    downloadState = (stored == Self.stamp(version: remote, build: remoteBuild)
+                                     && downloadedFileURL != nil) ? .downloaded : .none
+                }
             } else {
                 status = .upToDate
             }
@@ -126,11 +132,12 @@ final class UpdateChecker: ObservableObject {
     }
 
     /// 读发行说明正文末尾的隐藏标记（记版本号＋构建号），形如
-    /// <!-- cabinplay-update: 0.1.3 1 -->。正文随发行版接口一次拿
-    /// 到，不用再发一次请求；没有标记返回 nil。
-    private static func parseBodyMarker(from object: [String: Any]) -> (version: String, build: Int)? {
+    /// <!-- cabinplay-update: 0.1.4 1 -->。正文随发行版接口一次拿
+    /// 到，不用再发一次请求；没有标记返回 nil。从后往前找：拼说明
+    /// 时旧标记可能残留在正文中间，末尾那个才是本版的。
+    static func parseBodyMarker(from object: [String: Any]) -> (version: String, build: Int)? {
         guard let body = object["body"] as? String,
-              let start = body.range(of: "<!-- cabinplay-update:", options: .caseInsensitive) else { return nil }
+              let start = body.range(of: "<!-- cabinplay-update:", options: [.caseInsensitive, .backwards]) else { return nil }
         let tail = body[start.upperBound...]
         guard let end = tail.range(of: "-->") else { return nil }
         let parts = tail[..<end.lowerBound]
@@ -299,6 +306,16 @@ private final class AssetDownloader: NSObject, URLSessionDownloadDelegate, @unch
     }
 
     func download(from url: URL, onProgress: @escaping (Double?) -> Void) async throws -> URL {
+        // 上一次下载还没收尾（比如取消后立刻重试）就再进来：先把旧
+        // 任务取消、旧等待者按取消收尾，再装新的——不然旧槽位被直
+        // 接覆盖，旧等待者永远等不到结果，旧任务的完成回调还会误
+        // 伤新下载的 continuation。
+        if let old = continuation {
+            continuation = nil
+            task?.cancel()
+            task = nil
+            old.resume(throwing: CancellationError())
+        }
         self.onProgress = onProgress
         return try await withCheckedThrowingContinuation { continuation in
             self.continuation = continuation

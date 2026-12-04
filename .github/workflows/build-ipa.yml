@@ -3,6 +3,8 @@ name: build-ipa
 # 云端构建未签名 IPA（与 codemagic.yaml 的 ios-unsigned 同一套步骤搬到
 # GitHub Actions）：Rust 核心 → XcodeGen → xcodebuild 未签名 Release →
 # 打成 IPA 作为构建产物上传。只构建、不发发行版。
+# 2026-12-04 起中间加一步跑单元测试（审查第 23 条）：测试不过就不打包、
+# 不传产物——此前测试写了从没在流水线里跑过，等于没写。
 
 on:
   workflow_dispatch:
@@ -63,6 +65,18 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY=""
+
+      - name: Build Rust core for simulator and run unit tests
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          cd CabinPlay-iOS
+          ./scripts/build-rust-ios.sh sim
+          UDID="$(xcrun simctl list devices available | grep -Eo '[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}' | head -1)"
+          echo "Testing on simulator $UDID"
+          xcodebuild test -project CabinPlay.xcodeproj \
+            -scheme CabinPlay \
+            -destination "platform=iOS Simulator,id=$UDID" \
+            -derivedDataPath build-test
 
       - name: Check app bundle contents
         run: |

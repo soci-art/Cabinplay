@@ -38,8 +38,6 @@ struct CarLifeView: View {
         }
     }
 
-    private var startDisabled: Bool { session.running }
-
     private func stepRow(_ title: String, done: Bool, active: Bool) -> some View {
         HStack(spacing: 8) {
             Image(systemName: done ? "checkmark.circle.fill" : (active ? "circle.dotted" : "circle"))
@@ -73,8 +71,12 @@ struct CarLifeView: View {
                             ssid: name, password: wifiPassword,
                             isOpen: wifiOpenNetwork, scope: .carLife)
                     }
+                    // 与 Carlink 页手填区同款条件：名字为空、或不是开放
+                    // 网络却没填密码，都不许存——残缺的一对存进去，失败
+                    // 要到 CarPlay 启动时才以「缺密码」爆出来。
                     .disabled(session.running
-                        || wifiSSID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        || wifiSSID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        || (!wifiOpenNetwork && wifiPassword.isEmpty))
                 } header: {
                     Text("Wi-Fi 名称和密码（手填）")
                 } footer: {

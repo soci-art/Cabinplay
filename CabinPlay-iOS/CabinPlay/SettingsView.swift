@@ -28,7 +28,7 @@ struct SettingsView: View {
     @State private var cacheBytes: Int64 = 0
 
     private var versionText: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.3"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.4"
     }
 
     var body: some View {
@@ -56,31 +56,6 @@ struct SettingsView: View {
                 sharePresented = true
             }
         }
-    }
-
-    // MARK: 分区（灰色小标题＋白色卡片，与主页卡片同款圆角与底色）
-
-    private func section<Content: View>(title: String,
-                                        @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title)
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .padding(.leading, 16)
-            content()
-        }
-    }
-
-    private func card<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        VStack(spacing: 0, content: content)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 4)
-            .background(Color.cardBackground, in: RoundedRectangle(cornerRadius: 20))
-    }
-
-    private func row<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        content()
-            .padding(.vertical, 11)
     }
 
     // MARK: 关于
@@ -262,8 +237,36 @@ struct SettingsView: View {
     }
 }
 
-/// 系统分享菜单（把下好的包送去签名工具、或存到文件）。
-private struct ActivityShareSheet: UIViewControllerRepresentable {
+// MARK: 分区（灰色小标题＋白色卡片）：设置页与主页（DashboardView）
+// 共用这一份，放文件作用域两边直接调。两页骨架必须同款，以前各存
+// 一份、改一处漏一处正是两页走样的来源，只留这一处。
+
+func section<Content: View>(title: String,
+                            @ViewBuilder content: () -> Content) -> some View {
+    VStack(alignment: .leading, spacing: 6) {
+        Text(title)
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .padding(.leading, 16)
+        content()
+    }
+}
+
+func card<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+    VStack(spacing: 0, content: content)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 4)
+        .background(Color.cardBackground, in: RoundedRectangle(cornerRadius: 20))
+}
+
+func row<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+    content()
+        .padding(.vertical, 11)
+}
+
+/// 系统分享菜单（把下好的包送去签名工具、或存到文件；日志页的
+/// 分享也共用这一个包装，别再另写一份）。
+struct ActivityShareSheet: UIViewControllerRepresentable {
     let items: [Any]
 
     func makeUIViewController(context: Context) -> UIActivityViewController {

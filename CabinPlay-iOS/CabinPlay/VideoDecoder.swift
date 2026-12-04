@@ -33,22 +33,6 @@ final class VideoDecoder {
     /// 上层据此置「已出画」——收到 AU 不算，送入显示层才算（原版口径）。
     var onFirstFrameEnqueued: (() -> Void)?
 
-    /// 当前托管的显示层（与 CarWithin 原版 H264Surface 的
-    /// pictureInPictureLayer 同义）。2026-11-30 起画中画不再以这一层为
-    /// 内容源（改走视频通话式自绘小窗，与视频管线脱钩），此成员只作
-    /// 显示层本身的出口保留。
-    var pictureInPictureLayer: AVSampleBufferDisplayLayer { layer }
-
-    /// 显示层就绪判断（照原版 H264Surface 的条件组）：有格式、非等关键
-    /// 帧、渲染器健康、层已挂进视图层级；17.4+ 再看 isReadyForDisplay，
-    /// 更早系统以已入队首帧为准。原为画中画启动门，现仅作诊断口径。
-    var isReadyForPictureInPicture: Bool {
-        guard format != nil, !awaitingKeyframe, !rendererNeedsRecovery,
-              layer.superlayer != nil else { return false }
-        if #available(iOS 17.4, *) { return layer.isReadyForDisplay }
-        return hasEnqueuedFrame
-    }
-
     private var format: CMVideoFormatDescription?
     private var codec: UInt32 = 1
     private var pending: [(CMSampleBuffer, Int)] = []
@@ -175,8 +159,8 @@ final class VideoDecoder {
         statEnqueues = 0
         statDrops = 0
         // isReadyForDisplay 是 iOS 17.4 才有的接口，低系统以已入队
-        // 首帧为准（与 isReadyForPictureInPicture 同一口径）。最低
-        // 系统降到 17.0（d8612e3）后这里漏包会编译不过，验收时补上。
+        // 首帧为准。最低系统降到 17.0（d8612e3）后这里漏包会编译
+        // 不过，验收时补上。
         let layerReady: Bool
         if #available(iOS 17.4, *) {
             layerReady = layer.isReadyForDisplay

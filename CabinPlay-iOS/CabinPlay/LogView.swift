@@ -111,7 +111,7 @@ struct LogView: View {
         }
         .background(Color.pageBackground)
         .sheet(item: $shareItem) { item in
-            ActivityView(activityItems: [item.url])
+            ActivityShareSheet(items: [item.url])
         }
         .alert(uploadSucceeded ? "上传成功" : "上传失败",
                isPresented: Binding(get: { uploadMessage != nil },
@@ -192,13 +192,4 @@ struct LogToolbarLabel: View {
     }
 }
 
-/// 系统分享面板（存文件/隔空投送等都走它）的 SwiftUI 包装。
-private struct ActivityView: UIViewControllerRepresentable {
-    let activityItems: [Any]
 
-    func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: activityItems, applicationActivities: nil)
-    }
-
-    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
-}

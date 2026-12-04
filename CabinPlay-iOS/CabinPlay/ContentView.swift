@@ -253,7 +253,8 @@ struct ContentView: View {
             }
         }
         // 查到新版就弹窗提醒（2026-12-01 车主令）：同一个版本点过
-        // 「稍后再说」就不再弹，出了更新的版本再弹。
+        // 「稍后再说」或「去更新」就不再弹（设置页那行提醒还在），
+        // 出了更新的版本再弹。
         .onChange(of: updateChecker.status) { _, status in
             if case .available(let version, let build, _, _) = status,
                Self.updateStamp(version: version, build: build) != dismissedUpdateStamp {
@@ -261,7 +262,12 @@ struct ContentView: View {
             }
         }
         .alert("有新版本", isPresented: $showUpdateAlert) {
-            Button("去更新") { tab = 2 }
+            Button("去更新") {
+                if case .available(let version, let build, _, _) = updateChecker.status {
+                    dismissedUpdateStamp = Self.updateStamp(version: version, build: build)
+                }
+                tab = 2
+            }
             Button("稍后再说", role: .cancel) {
                 if case .available(let version, let build, _, _) = updateChecker.status {
                     dismissedUpdateStamp = Self.updateStamp(version: version, build: build)
@@ -883,7 +889,6 @@ struct ContentView: View {
         // 当前网络出现」的正常连接路径，预期 1–5 秒回连。
         // 入网前若还有在跑的会话（上一轮残留），先停干净——留着它会被切网
         // 掐死，反而占掉这次唯一的发起机会。
-        var flowInitiatedLocalSession = false
         if localSession.isRunning {
             appendLog("本机 CarPlay：入网前先把旧会话停干净（避免切网把这次发起机会掐死；入网完成后再在新网络发起）")
             stopLocalSession(reason: "连接车机：先入网，停掉入网前的旧会话")
@@ -899,12 +904,6 @@ struct ContentView: View {
             }
             guard let result else {
                 joinPhase = .failed("入网失败")
-                if flowInitiatedLocalSession, localSession.isRunning, !localSession.controlConnected {
-                    // 本轮流程刚发起的会话还没回连过：停掉它不占重启
-                    // 后的发起机会，留着它只会挂在已作废的凭据上空等。
-                    stopLocalSession(reason: "连接车机：入网失败，停掉刚发起的会话")
-                    appendLog("本机 CarPlay：入网失败，刚发起的会话已停掉（它还没回连过，不占发起机会）")
-                }
                 // 入网没成 = 这轮车机会话未成立，刚存的凭据一并作废。
                 if LocalCarPlaySession.carCredentialsFresh {
                     LocalCarPlaySession.invalidateCarCredentials()
@@ -918,7 +917,6 @@ struct ContentView: View {
             // 入网完成、地址已稳定：现在在车机网络上发起唯一那次 CarPlay。
             // 不再有「切网后接续」这一步——那是 30 秒等待的来源。
             appendLog("本机 CarPlay：入网完成（本机 \(result.localIP)），现在在车机网络上发起 CarPlay 会话（不再切网，避开 iOS 的断线重连退避）")
-            flowInitiatedLocalSession = true
             startLocalSession()
             // 无回连观察挂上：第一窗 35 秒只观察，期间不重启；没回连才
             // 按反应式轮换（仅一次），轮换后按 20 秒一窗、最多 3 次。
@@ -978,7 +976,7 @@ struct ContentView: View {
         }
         if line.contains("重试") || line.contains("降档") || line.contains("暂停")
             || line.contains("丢弃") || line.contains("被拦") || line.contains("迟到")
-            || line.contains("等待") || line.contains("轮换") {
+            || line.contains("等待") || line.contains("轮换") || line.contains("重连") {
             return "[W]"
         }
         return "[I]"
@@ -1005,12 +1003,6 @@ struct ContentView: View {
 }
 
 extension DateFormatter {
-    static let logFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "HH:mm:ss"
-        return formatter
-    }()
-
     /// 日志统一用毫秒：join→control→首帧、音频首包、PiP 拉起这些都要毫秒级。
     static let logFormatterMillis: DateFormatter = {
         let formatter = DateFormatter()
@@ -1033,7 +1025,10 @@ final class PhaseTimeline {
     func note(_ line: String) -> String? {
         let now = Date()
         if line.contains("先走蓝牙写 ClientInfo") || line.contains("本轮先用原设备标识") {
-            if start == nil { start = now; emitted = false }
+            // 新一轮整组清零重记：只在 start 为空时设的话，第二轮的
+            // 各段时刻会残留上一轮的，汇总要么不再出、要么跨轮乱算
+            //（CarLife 那份的 reset() 同款口径）。
+            start = now; join = nil; control = nil; frame = nil; pip = nil; emitted = false
         }
         if line.contains("入网成功") { join = now }
         if line.contains("收到控制连接") { control = now }

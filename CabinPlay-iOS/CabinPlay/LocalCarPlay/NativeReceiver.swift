@@ -13,14 +13,6 @@ final class NativeReceiver {
     private var localInFlight = 0
     private var localSkipping = false
     private let maximumLocalInFlight = 12
-    private var localVideoEnabled = true
-
-    func setLocalVideoEnabled(_ enabled: Bool) {
-        queue.async { [weak self] in
-            self?.localVideoEnabled = enabled
-            if !enabled { self?.localSkipping = false }
-        }
-    }
     // forceKeyFrame state: throttled sends, resent every second until a keyframe arrives.
     private var keyframeWantedSince: DispatchTime?
     private var keyframeLastSent: DispatchTime?
@@ -108,6 +100,7 @@ final class NativeReceiver {
                     switch update {
                     case .ready:
                         self.log(CWL("收到控制连接"))
+                        self.lastControlSessionID = id
                         DispatchQueue.main.async { [weak self] in self?.onControlConnected?() }
                         self.receive(connection, id: id, state: state, configuration: configuration, identity: identity)
                     case .failed, .cancelled:
@@ -130,7 +123,15 @@ final class NativeReceiver {
         DispatchQueue.main.async { [weak self] in self?.onFailure?() }
     }
     func stop() { queue.async { [weak self] in self?.stopOnQueue() } }
-    private var activeMedia: CarPlayMediaSession? { sessions.values.first(where: { $0.media != nil })?.media }
+    /// 最近连上控制（或最近建出媒体）的会话编号：触控/按键固定投
+    /// 它。重连时新旧会话会短暂并存，按字典序随便取第一个可能投给
+    /// 已死的旧会话、输入静默丢失、日志还指向错的那场。记下的会话
+    /// 已经不在了才回落到随便取一个。
+    private var lastControlSessionID: UUID?
+    private var activeMedia: CarPlayMediaSession? {
+        if let id = lastControlSessionID, let media = sessions[id]?.media { return media }
+        return sessions.values.first(where: { $0.media != nil })?.media
+    }
     /// All fingers currently held by `source` (normalized 0…1); an empty list releases them.
     func touches(source: String, _ points: [TouchPoint]) {
         queue.async { [weak self] in
@@ -209,7 +210,11 @@ final class NativeReceiver {
         log(CWL("关键帧已到达（{1} ms，{2} 次请求）", [String(describing: ms), String(describing: keyframeAttempts)]))
     }
     private static func containsRandomAccess(_ accessUnit: Data, codec: VideoCodec) -> Bool {
-        (try? AnnexB.units(in: accessUnit))?.contains { codec.isRandomAccess($0) } ?? false
+        // 先走轻量头扫描（照帧桥同款）：只为答「是不是关键帧」，不必
+        // 每帧全量拆包＋逐个 Data 分配。扫描返回 nil 的情形与全量拆
+        // 包会抛错的情形一致，拿不准就回落全量路径，结果不变。
+        if let scan = AnnexB.scanHeaders(in: accessUnit, codec: codec) { return scan.isKeyFrame }
+        return (try? AnnexB.units(in: accessUnit))?.contains { codec.isRandomAccess($0) } ?? false
     }
     private func stopOnQueue() {
         generation = UUID(); listener?.cancel(); listener = nil
@@ -250,6 +255,7 @@ final class NativeReceiver {
                         guard let request = try state.parser.append(plaintext, maximumRequests: 1).first else { break }
                         self.log(CWL("{1} {2} [{3} 字节]", [String(describing: request.method), String(describing: request.target.prefix(100)), String(describing: request.body.count)]))
                         let response = try self.respond(request, state: state, configuration: configuration, identity: identity)
+                        if state.media != nil { self.lastControlSessionID = id }
                         let encoded = response.encoded(for: request)
                         let wire = try state.cipher?.encrypt(encoded) ?? encoded
                         connection.send(content: wire, completion: .contentProcessed { [weak self] error in
@@ -292,7 +298,6 @@ final class NativeReceiver {
                     let keyframe = Self.containsRandomAccess(data, codec: codec)
                     if keyframe { self.keyframeArrived() }
                     self.onVideoAccessUnit?(data, codec)
-                    guard self.localVideoEnabled else { return }
                     if self.localSkipping {
                         guard keyframe, self.localInFlight < self.maximumLocalInFlight / 2 else { return }
                         self.localSkipping = false

@@ -118,4 +118,28 @@ final class CarLinkFlowTests: XCTestCase {
         wait(for: [settle], timeout: 1)
         XCTAssertEqual(attempted, 2)
     }
+
+    /// 同上，但看门狗超时（5 秒）远大于等待（0.3 秒）：重试只能是
+    /// noteSessionEnded 当场触发的，不能是看门狗兜底的。上面那个测试
+    /// 超时只有 0.05 秒，noteSessionEnded 就算写坏（守卫对不上、永远
+    /// 空转）也会被看门狗救场照样变绿——这个变体专钉这条路。
+    func testSessionEndedRetriesBeforeWatchdog() {
+        let flow = CarLinkFlow()
+        flow.config = CarLinkFlow.Config(maxAttemptsPerCandidate: 2,
+                                         retryGap: 0.02,
+                                         attemptTimeout: 5,
+                                         budget: 10)
+        var attempted = 0
+        flow.onAttempt = { _, _ in
+            attempted += 1
+            return .started
+        }
+        flow.begin(candidates: ["10.0.0.1"], localIP: "10.0.0.9")
+        flow.noteSessionEnded()
+
+        let settle = expectation(description: "retry")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { settle.fulfill() }
+        wait(for: [settle], timeout: 1)
+        XCTAssertEqual(attempted, 2)
+    }
 }

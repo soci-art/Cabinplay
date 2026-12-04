@@ -114,6 +114,11 @@ final class LocalCarPlaySession: ObservableObject {
         scope == .carLink ? "cabinplay.\(base)" : "cabinplay.carlife.\(base)"
     }
 
+    /// Wi-Fi 名字与密码存 UserDefaults（明文）是有意决定（2026-12-04
+    /// Grace 定）：考虑过改存钥匙串，但自签场景下钥匙串存取不稳、存不住
+    /// 就要每次重填密码，功能代价更大；本 App 的实际门槛是设备锁与备份
+    /// 在机主自己手里。原先那套没人用的钥匙串保管（WiFiCredentials）
+    /// 已删，不要再误以为密码在钥匙串里。
     static var savedSSID: String {
         get { UserDefaults.standard.string(forKey: scopedKey("wifiSSID", scope: .carLink)) ?? "" }
         set { UserDefaults.standard.set(newValue, forKey: scopedKey("wifiSSID", scope: .carLink)) }
@@ -425,7 +430,7 @@ final class LocalCarPlaySession: ObservableObject {
         identity = loadedIdentity
         guard let address = addressOverride
                 ?? ReceiverConfiguration.wifiIPv4Address()
-                ?? LocalNetwork.ipv4Addresses().first else {
+                ?? ReceiverConfiguration.localIPv4Addresses(interface: "en0").first else {
             phase = .failed("拿不到本机地址")
             onLog?("本机 CarPlay：拿不到本机 Wi-Fi 地址——先连上车机热点（或任意 Wi-Fi）再启动")
             return
@@ -669,12 +674,22 @@ final class LocalCarPlaySession: ObservableObject {
         }
         receiver.onVideo = { [weak self] data, codec in
             guard let self else { return }
+            // 两个预览回调都没接时整段跳过：参数集没人消费、帧没人
+            // 收，每帧全量拆包是纯浪费（无本机预览的用法就是这样）。
+            guard self.onPreviewConfig != nil || self.onPreviewFrame != nil else { return }
             // 本机预览：逐帧吸收参数集，凑齐/变化时先给解码器配置，再喂帧。
             var sets = (self.previewSets?.codec == codec)
                 ? (self.previewSets ?? VideoParameterSets(codec: codec))
                 : VideoParameterSets(codec: codec)
+            // 快路径（照帧桥同款）：参数集已凑齐且本 AU 不夹带参数集
+            // 时，只做轻量头扫描确认、不再全量拆包逐个吸收；夹带参数
+            // 集（分辨率切换会换 SPS）与扫描拿不准的一律回落全量路径。
+            var needsAbsorb = true
+            if sets.isComplete, let scan = AnnexB.scanHeaders(in: data, codec: codec), !scan.hasParameterSet {
+                needsAbsorb = false
+            }
             var changed = false
-            if let units = try? AnnexB.units(in: data) {
+            if needsAbsorb, let units = try? AnnexB.units(in: data) {
                 for unit in units where sets.absorb(unit) { changed = true }
             }
             self.previewSets = sets

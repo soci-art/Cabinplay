@@ -28,11 +28,13 @@ final class CarPlayMediaSession {
     private var lastClaimAt: DispatchTime?
     private var claimCount = 0
     private var claimCapLogged = false
+    /// 节流补发是否已排期：节流期内通道不断线时没人会来补发，
+    /// 不排一次到期补发，待发标记能挂一整场会话（见 claimAudioResource）。
+    private var claimFlushScheduled = false
 
     /// 主流（102）此刻是否建着：/info 的 appStates 据实报要用。
     var mediaStreamActive: Bool { audio[102] != nil }
     var onLog: ((String) -> Void)?
-    var onBrowserAudio: ((Int, AVAudioPCMBuffer, UInt64) -> Void)?
     /// 编码音频 tap 转出：（流类型，裸 AAC 访问单元，主机微秒时间戳，格式）。
     var onEncodedAudio: ((Int, Data, UInt64, ReceiverAudioFormat) -> Void)?
     var onVideo: ((Data, VideoCodec) -> Void)?
@@ -71,11 +73,6 @@ final class CarPlayMediaSession {
                         output.onEncodedAudio = { [weak self] samples, stamp in
                             self?.onEncodedAudio?(streamType, samples, stamp, format)
                         }
-                    }
-                    // Keep calls and Siri on the iPhone; only intended playback goes to LAN viewers.
-                    if let onBrowserAudio, !requestsMicrophone, !["telephony", "speechrecognition"].contains(audioType) {
-                        let streamType = type.intValue
-                        output.onBrowserAudio = { buffer, stamp in onBrowserAudio(streamType, buffer, stamp) }
                     }
                     audio[type.intValue] = output
                     replies.append(["type": type, "dataPort": output.dataPort, "controlPort": output.controlPort,
@@ -216,6 +213,16 @@ final class CarPlayMediaSession {
         if let last = lastClaimAt,
            now.uptimeNanoseconds - last.uptimeNanoseconds < 8_000_000_000 {
             claimPending = true
+            // flushPendingClaim 原本只在事件通道（重）连时被调；通道
+            // 整场不断线时这个待发永远没人补——排一次节流到期补发。
+            if !claimFlushScheduled {
+                claimFlushScheduled = true
+                queue.asyncAfter(deadline: .now() + 8) { [weak self] in
+                    guard let self else { return }
+                    self.claimFlushScheduled = false
+                    self.flushPendingClaim()
+                }
+            }
             return
         }
         guard claimCount < 6 else {
@@ -296,6 +303,13 @@ final class CarPlayMediaSession {
             guard let type = stream["type"] as? NSNumber else { continue }
             if type.intValue == 110 { video?.stop(); video = nil; videoListener?.stop(); videoListener = nil; screen = nil }
             audio.removeValue(forKey: type.intValue)?.stop()
+        }
+        // 列出的流拆完后一条不剩：监听/时钟/事件通道一并停、整场
+        // 结束。不然残留的 eventListener 会让同连接上的下一次初始
+        // SETUP 撞上「重复的初始 SETUP」抛错、连控制连接一起掐掉。
+        if audio.isEmpty, screen == nil {
+            stop()
+            return true
         }
         return false
     }

@@ -180,20 +180,28 @@ final class CarLifeOutput {
                 }
             } catch {
                 session.close(reason: CWL("协议错误：{1}", [String(describing: error.localizedDescription)]))
-                self.ended(session, link: link, reason: nil); return
+                self.ended(session, link: link, reason: nil, protocolError: true); return
             }
             if complete || error != nil { self.ended(session, link: link, reason: CWL("车机关闭了连接")); return }
             self.receive(link, session: session)
         }
     }
 
-    private func ended(_ session: Session, link: Link, reason: String?) {
+    /// - Parameter protocolError: 这次结束是不是车机发了畸形包造成的。
+    ///   两种结束报给会话层的文案必须分开：会话层的降档梯子只认传输
+    ///   层断开（「已断开」那句），协议错误若也报同一句，出画头几秒
+    ///   来个坏包就会误触发降档、白烧一轮仅有的一次降档机会。
+    private func ended(_ session: Session, link: Link, reason: String?, protocolError: Bool = false) {
         link.connection.cancel()
         guard self.session === session, session.owns(link) || !session.active else { return }
         session.close(reason: reason ?? CWL("会话结束"))
         self.session = nil
         parameters = VideoParameterSets(codec: .h264)
-        if running { state(CWL("CarLife：已断开，正在等待车机重新连接")) }
+        if running {
+            state(protocolError
+                ? CWL("CarLife：协议错误，会话已结束，正在等待车机重新连接")
+                : CWL("CarLife：已断开，正在等待车机重新连接"))
+        }
     }
 
     private func checkSession() {
@@ -306,6 +314,13 @@ final class CarLifeOutput {
 
     private func receiveDiscoveryQueries() {
         guard querySocket >= 0 else { return }
+        // 本机网段一批里只算一次（懒算，没包时不算）：原来每个包都重
+        // 走一遍 getifaddrs、还现拼最多 253 个主机字符串，有设备往这
+        // 个口乱发包时每秒白算几十次。不存成启动级缓存，是因为同一
+        // 条链路上换了 IP（Wi-Fi 没断过）时输出层不会重建，缓存会过
+        // 期；一批之内网段不会变，算一次既够用又不会过期。
+        var networks: [LocalNetwork] = []
+        var networksLoaded = false
         // Bound the work per tick even when another device floods this port.
         for _ in 0..<32 {
             var address = sockaddr_in()
@@ -319,8 +334,9 @@ final class CarLifeOutput {
             guard count >= 0 else { return }
             guard let host = inet_ntoa(address.sin_addr) else { continue }
             let peer = String(cString: host)
+            if !networksLoaded { networks = Self.localNetworks(); networksLoaded = true }
             let allowed = targetAddress.map { $0 == peer }
-                ?? Self.localNetworks().contains { $0.hosts.contains(peer) }
+                ?? networks.contains { $0.hosts.contains(peer) }
             guard allowed else { continue }
             let text = String(decoding: bytes.prefix(count), as: UTF8.self)
             guard text.contains("carlifehost") else { continue }
@@ -554,7 +570,8 @@ struct CarLifeProtoWriter {
 
 // MARK: - Crypto
 
-private final class CarLifeCrypto {
+/// internal（不带 private）只为让协议自检能测 authenticate 的已知向量。
+final class CarLifeCrypto {
     private var key: Data?
     private(set) var active = false
 

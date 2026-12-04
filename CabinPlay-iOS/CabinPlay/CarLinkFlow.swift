@@ -98,8 +98,11 @@ final class CarLinkFlow {
     }
 
     /// 会话在命中前就结束：按失败处理，错误文本用最近一条核心报错。
+    /// 这里不能再要求 settled：尝试一跑起来 settled 就是 false，而
+    /// settleFailure 又要求 !settled，两边对上这个函数就永远空转；
+    /// 去重由 settleFailure 自己的守卫负责。
     func noteSessionEnded() {
-        guard isActive, !hit, settled else { return }
+        guard isActive, !hit else { return }
         settleFailure(reason: lastError.isEmpty ? "会话刚启动就结束（没走到协商）" : lastError)
     }
 

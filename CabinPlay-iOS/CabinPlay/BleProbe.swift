@@ -49,7 +49,6 @@ final class BleProbe: NSObject, ObservableObject {
     private var target: CBPeripheral?
     /// 最近发现的车机（连接按钮用；与 target 可能是同一台）。
     private var foundPeripheral: CBPeripheral?
-    private var foundName: String?
     /// 每台设备上次发起连接的时间，避免连不上时反复猛连。
     private var lastConnectAttempt: [UUID: Date] = [:]
 
@@ -190,7 +189,6 @@ final class BleProbe: NSObject, ObservableObject {
         charClientAddr = nil
         if clearFound {
             foundPeripheral = nil
-            foundName = nil
             foundDeviceId = nil
             foundVersionCode = nil
             flowPhase = .idle
@@ -221,6 +219,9 @@ final class BleProbe: NSObject, ObservableObject {
         var summaryKey: String
         /// 解析出的日志行，由调用方在「这条广播是新的一轮」时才真正写进日志，避免重复广播刷屏。
         var detailLines: [String] = []
+        /// 广播带「另一类设备/盒子」标记（C62857AA）：只记日志，不认
+        /// 作车机——不写发现信息、不发起只读连接（见 didDiscover）。
+        var isOtherStack = false
     }
 
     private func parseAdvertisement(_ advertisementData: [String: Any]) -> AdvInfo? {
@@ -271,6 +272,7 @@ final class BleProbe: NSObject, ObservableObject {
             }
         }
         if serviceUUIDs.contains(Self.otherStackMarker) {
+            info.isOtherStack = true
             info.detailLines.append("蓝牙探针：这条广播带 C62857AA 标记，疑似另一类设备/盒子，UCar 流程会排除它")
         }
         if hasGattService {
@@ -322,27 +324,29 @@ final class BleProbe: NSObject, ObservableObject {
 
     // MARK: - 连接流程（阶段A）
 
-    /// 连接按钮入口：输了 6 位码走输码连接；没输码但存有这台车机的令牌，走免码重连。
+    /// 连接按钮入口：输了配对码（4–8 位，与 TCP 侧 attemptClink 同
+    /// 口径，车机码见过 4 位和 8 位的）走输码连接；没输码但存有这台
+    /// 车机的令牌，走免码重连。
     func connect(pin: String) {
         let trimmed = pin.trimmingCharacters(in: .whitespaces)
-        if trimmed.count == 6 {
+        if (4...8).contains(trimmed.count) {
             connectWithPin(trimmed)
         } else if hasStoredToken {
             connectWithToken()
         } else if hasPairedRecord {
             connectWithPairedRecord()
         } else if trimmed.isEmpty {
-            log("UCar 连接：先输车机屏幕上的 6 位配对码再连（这台车机还没有配对过）")
+            log("UCar 连接：先输车机屏幕上的配对码再连（这台车机还没有配对过）")
         } else {
-            log("UCar 连接：配对码要是 6 位，现在是 \(trimmed.count) 位，先输对再连")
+            log("UCar 连接：配对码要是 4–8 位，现在是 \(trimmed.count) 位，先输对再连")
         }
     }
 
     /// 用户在卡片上输好配对码点「连接车机」后调用。
     func connectWithPin(_ pin: String) {
         let trimmed = pin.trimmingCharacters(in: .whitespaces)
-        guard trimmed.count == 6 else {
-            log("UCar 连接：配对码要是 6 位，现在是 \(trimmed.count) 位，先输对再连")
+        guard (4...8).contains(trimmed.count) else {
+            log("UCar 连接：配对码要是 4–8 位，现在是 \(trimmed.count) 位，先输对再连")
             return
         }
         guard let peripheral = foundPeripheral ?? target else {
@@ -428,6 +432,11 @@ final class BleProbe: NSObject, ObservableObject {
             log("UCar 连接：连接流程已在进行中（当前阶段：\(flowPhaseText)），忽略这次重复触发——不重入、不重置，等这一轮走完或失败再连")
             return
         }
+        // 上一轮的 ServerInfo 先清掉：断线收尾会特意保留它（上层入网
+        // 还要用），但 maybeWriteClientInfo 靠它判「已到手、不用再
+        // 写」——不清的话新一轮会以为这一步早已完成，ClientInfo 永
+        // 远写不出去，干等超时。
+        lastServerInfo = nil
         clientInfoWritten = false
         clientInfoWriteRetried = false
         watchdogReconnectUsed = false
@@ -486,6 +495,11 @@ final class BleProbe: NSObject, ObservableObject {
                 peripheral.delegate = self
                 self.lastConnectAttempt[peripheral.identifier] = Date()
                 central.connect(peripheral, options: nil)
+                // 护盾使命到此为止，重连一发出就撤：取消若真引来回
+                // 调，它赶在新尝试失败之前就会到；不撤的话，取消时
+                // 外设已断开（根本没有回调）护盾会一直武装着，把新
+                // 尝试自己的真失败误当取消回调吞掉，流程卡死。
+                self.watchdogReconnectShield = false
                 self.startWriteWatchdog()
                 return
             }
@@ -792,11 +806,14 @@ extension BleProbe: CBCentralManagerDelegate {
         if isNew {
             for line in info.detailLines { log(line) }
             log("蓝牙探针：广播信号强度 RSSI \(RSSI.intValue)")
-            if let deviceId = info.deviceId {
+            if info.isOtherStack {
+                // 另一类设备/盒子：只记录，不认作车机——不写 found*、
+                // 不排自动重连，下面也不发起只读连接。
+                log("蓝牙探针：这条广播带另一类设备标记，只记录，不当车机处理")
+            } else if let deviceId = info.deviceId {
                 lastFoundSummary = "\(info.name ?? "未知车机") · deviceId \(deviceId) · 版本 \(info.versionText ?? "?")"
                 foundDeviceId = deviceId
                 foundVersionCode = info.versionCode
-                foundName = info.name
                 // 车名落盘:本机 CarPlay 选「汽车」格图标时按这个名字认品牌
                 // (VehicleIcons),不连车单独启动时就用上次这台车的名字。
                 if let carName = info.name, !carName.isEmpty {
@@ -822,8 +839,9 @@ extension BleProbe: CBCentralManagerDelegate {
                 }
             }
         }
-        // 连接流程进行中（已停扫描）时不再自动发起只读连接。
-        if flowCredential == nil {
+        // 连接流程进行中（已停扫描）时不再自动发起只读连接；
+        // 带另一类设备标记的广播同样不连。
+        if flowCredential == nil, !info.isOtherStack {
             tryConnect(peripheral)
         }
     }
@@ -913,6 +931,12 @@ extension BleProbe: CBPeripheralDelegate {
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
         if let error {
             log("蓝牙探针：读服务失败：\(error.localizedDescription)")
+            // 流程在跑时必须给失败出口：只记日志就返回，阶段会永远
+            // 停在「连接中」，看门狗重试的写又因特征没发现而空转，
+            // 后续点按全被防重入挡掉，只能重开探针或重启 App。
+            if flowCredential != nil {
+                flowPhase = .failed("读服务失败")
+            }
             return
         }
         for service in peripheral.services ?? [] {
@@ -926,6 +950,10 @@ extension BleProbe: CBPeripheralDelegate {
                     error: Error?) {
         if let error {
             log("蓝牙探针：读特征失败（服务 \(service.uuid.uuidString)）：\(error.localizedDescription)")
+            // 同 didDiscoverServices：流程在跑就置失败，别卡在「连接中」。
+            if flowCredential != nil {
+                flowPhase = .failed("读特征失败")
+            }
             return
         }
         var pendingNotifyChar: CBCharacteristic?
@@ -1024,20 +1052,19 @@ extension BleProbe: CBPeripheralDelegate {
             return
         }
         guard let data = characteristic.value else { return }
-        let text = String(decoding: data, as: UTF8.self)
-        if characteristic.uuid == Self.charServerInfo,
-           let object = try? JSONSerialization.jsonObject(with: data),
-           let pretty = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys]),
-           let prettyText = String(data: pretty, encoding: .utf8) {
-            log("蓝牙探针：收到 …102 通知（JSON，\(data.count) 字节）：\(prettyText)")
-        } else {
-            log("蓝牙探针：收到 \(characteristic.uuid.uuidString) 数据 \(data.count) 字节：\(text)")
+        if characteristic.uuid == Self.charServerInfo {
+            // ServerInfo 里带着车机 Wi-Fi 密码（psk）和重连令牌
+            // （authentication）：原文一律不进日志——日志是要上传/发回
+            // 排查的，密码和令牌不能跟着走。内容摘要由 handleServerInfo
+            // 打码后记，这里只记字节数，十六进制转储同样跳过。
+            log("蓝牙探针：收到 …102 通知（ServerInfo，\(data.count) 字节；含密码与令牌，不打原文）")
+            handleServerInfo(data: data)
+            return
         }
+        let text = String(decoding: data, as: UTF8.self)
+        log("蓝牙探针：收到 \(characteristic.uuid.uuidString) 数据 \(data.count) 字节：\(text)")
         if data.count <= 512 {
             log("蓝牙探针：数据原文（十六进制）：\(hex(data))")
-        }
-        if characteristic.uuid == Self.charServerInfo {
-            handleServerInfo(data: data)
         }
     }
 }
