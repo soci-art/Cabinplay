@@ -102,7 +102,19 @@ struct DashboardView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 16) {
-                section(title: "Wi-Fi 名称和密码（手填）") { wifiCard }
+                section(title: "Wi-Fi 名称和密码（手填）") {
+                    VStack(alignment: .leading, spacing: 6) {
+                        wifiCard
+                        // 小字放卡片外面、下方，跟 CarLife 页的表单页脚
+                        // 同款（靠左、与分区标题对齐、灰色小字）——
+                        // 0.1.5 构建 1 曾塞进卡片里当一行还居中，款式
+                        // 对不上，构建 2 挪出来（Grace 截图定的）。
+                        Text("填车机wifi名字和密码")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .padding(.leading, 16)
+                    }
+                }
                 section(title: "画面") { videoCard }
                 section(title: "声音") { audioCard }
                 bleProbeCard
@@ -211,12 +223,6 @@ struct DashboardView: View {
                 .foregroundStyle(manualSaveDisabled ? Color.secondary : Color.sunsetAccent)
                 .disabled(manualSaveDisabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            Divider()
-            row {
-                Text("填车机wifi名字和密码")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
         }
     }
