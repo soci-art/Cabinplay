@@ -668,6 +668,17 @@ struct ContentView: View {
                         appendLog("UCar 连接：车机会话在出画前已结束，待发的本机 CarPlay 重试已取消（不再用已存凭据兜底启动）")
                         appendLog("车机会话已结束，请重新连接")
                     }
+                    // 车机会话结束，本机 CarPlay 会话也一并结束（Grace
+                    // 2026-12-04 定：关闭之后本机 CarPlay 会话也要结束）。
+                    // 以前这里只作废凭据、把会话留着——已出画的正常结束
+                    // 留着等重连，没出画的留着等回连；今晚 20:03 那份
+                    // 0.1.4 日志实证：车机心跳超时结束后本机会话没停，
+                    // 一直挂到网络死掉才报错。现在与手动断开同口径：
+                    // 走 stopLocalSession 干净收尾（停画中画＋会话
+                    // stop＋解码器复位）。
+                    if localSession.isRunning {
+                        stopLocalSession(reason: "车机会话已结束")
+                    }
                 }
             }
             // 帧桥：进入出画才推帧（补配置+请求关键帧），离开即停推。
@@ -758,6 +769,11 @@ struct ContentView: View {
         guard sizeTierIndex + 1 < Self.sizeLadder.count else {
             appendLog("CarLink 全部候选与重试都失败了（\(reason)；试过 \(tried.joined(separator: "、"))）——这一轮停在这里，把日志发回来看")
             carLinkDetail = "连接失败：车机地址都试过了（\(reason)）"
+            // 整轮放弃＝这轮连接已关闭：本机 CarPlay 会话一并结束
+            //（同 2026-12-04 口径），别留它空等一个不会来的回连。
+            if localSession.isRunning {
+                stopLocalSession(reason: "CarLink 整轮连接放弃")
+            }
             return
         }
         let oldSize = targetSize
