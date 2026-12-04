@@ -75,6 +75,7 @@ jobs:
           echo "Testing on simulator $UDID"
           xcodebuild test -project CabinPlay.xcodeproj \
             -scheme CabinPlay \
+            -configuration Release \
             -destination "platform=iOS Simulator,id=$UDID" \
             -derivedDataPath build-test
 
