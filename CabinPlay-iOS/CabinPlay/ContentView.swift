@@ -142,6 +142,10 @@ struct ContentView: View {
     /// 更新弹窗：本轮要弹的版本标记（版本#构建），与「稍后再说」记下
     /// 的标记相同就不重复弹；出了更新的版本再弹。
     @State private var showUpdateAlert = false
+    /// 久等回连弹窗（等回连满 15 秒、与状态卡小字同一时机）：一次
+    /// 连接尝试只弹一次，连上自动收起，会话停了重置。
+    @State private var showWaitAlert = false
+    @State private var waitAlertShownThisAttempt = false
     @AppStorage("cabinplay.updateAlertDismissed") private var dismissedUpdateStamp = ""
     /// CarLife 的整套会话由根层持有：切 tab 不会把会话与输出摘掉。
     @StateObject private var carLifeSession = CarLifeSession()
@@ -278,6 +282,26 @@ struct ContentView: View {
             if case .available(let version, let build, _, _) = updateChecker.status {
                 Text("CabinPlay \(version)\(build.map { "(\($0))" } ?? "") 已发布，你现在用的是 \(updateChecker.currentVersion)。点「去更新」跳到设置页下载新版，下载完照常用签名工具安装。")
             }
+        }
+        .onChange(of: localSession.callbackWaitLong) { _, long in
+            if long && !waitAlertShownThisAttempt {
+                waitAlertShownThisAttempt = true
+                showWaitAlert = true
+            }
+        }
+        .onChange(of: localSession.controlConnected) { _, connected in
+            if connected { showWaitAlert = false }
+        }
+        .onChange(of: localSession.isRunning) { _, running in
+            if !running {
+                showWaitAlert = false
+                waitAlertShownThisAttempt = false
+            }
+        }
+        .alert("正在连接中", isPresented: $showWaitAlert) {
+            Button("知道了", role: .cancel) {}
+        } message: {
+            Text("首次连接这台车会慢一些，最长可能要一分钟左右，正在自动尝试。请不要退出 App、不要断开 Wi-Fi，连上后会自动出画。")
         }
         .onAppear {
             carLifeSession.pipAnchor = pipAnchor
