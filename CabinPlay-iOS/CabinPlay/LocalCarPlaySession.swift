@@ -96,6 +96,15 @@ final class LocalCarPlaySession: ObservableObject {
     private var identity: AccessoryIdentity?
     /// 备用端口（7001、系统临时端口）在探针启动前就可能回填，先存着。
     private var pendingAlternatePorts: [UInt16] = []
+    /// 主端口轮换档（2026-12-06）：整轮重开时主端口按 7000 → 7001 →
+    /// 系统临时口（0）轮换，而不是每次都从 7000 重来——B 的唯一一次
+    /// 成功正是「整轮重启＋临时口当主口」的形态，光在同一条链路上
+    /// 换通告端口可能被 iOS 无视（它只认每条链路的第一个请求）。
+    /// beginStart 取当前档并立刻进一档，任何路径的整轮重开（35 秒
+    /// 反应式轮换、上层重试、凭据续启）都自动升级；控制连接一旦
+    /// 连上，档位归零，下次全新连接仍从 7000 起。
+    private var primaryPortRung = 0
+    private static let primaryPortCycle: [UInt16] = [7000, 7001, 0]
     private var configuration: ReceiverConfiguration?
     private var startParams: (width: Int, height: Int, fps: Int)?
     /// 本次启动的地址是上层兜底给的（不保证已在网卡上）：beginStart
@@ -507,9 +516,14 @@ final class LocalCarPlaySession: ObservableObject {
             ssid: wifi.ssid,
             password: wifi.password,
             deviceID: ReceiverConfiguration.persistentDeviceID())
-        // 与上游一致：主端口 7000；7001 与系统临时端口由接收端额外监听，
-        // 作为 StartSession 的重试阶梯（见 NativeReceiver 的备用监听）。
-        config.port = 7000
+        // 主端口按档轮换（7000 → 7001 → 系统临时口，见 primaryPortRung
+        // 的注释）：取当前档后立刻进一档，整轮重开自动换主口；其余
+        // 两档由接收端作备用监听（见 NativeReceiver 的备用监听），
+        // StartSession 在链路内还有一轮阶梯重试。
+        let rung = primaryPortRung
+        primaryPortRung = (primaryPortRung + 1) % Self.primaryPortCycle.count
+        config.port = Self.primaryPortCycle[rung]
+        onLog?("本机 CarPlay：本轮主端口 \(config.port == 0 ? "系统临时口" : String(config.port))（轮换第 \(rung + 1) 档：7000 → 7001 → 临时口）")
         // 信道只在新鲜车机凭据档有真值（freq 换算）；其余路径
         // channel 为 nil，沿用 ReceiverConfiguration 默认 36。
         config.wifiChannel = wifi.channel ?? config.wifiChannel
@@ -695,6 +709,8 @@ final class LocalCarPlaySession: ObservableObject {
             guard let self else { return }
             self.controlConnected = true
             self.connectedThisSession = true
+            // 主端口轮换归零：这轮连上了，下次全新连接从 7000 起。
+            self.primaryPortRung = 0
             // 预轮换标记当场落：先清上一轮的旧标记，再按本次连上重新
             // 落——不等会话结束，因为断开/杀 App 等结束路径不保证经
             // 过 stop()（见 preRotationPending 的注释）。此刻起这轮会

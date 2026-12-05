@@ -141,8 +141,17 @@ final class NativeReceiver {
     private func startAuxiliaryListeners(excluding primaryPort: UInt16,
                                          configuration: ReceiverConfiguration,
                                          identity: AccessoryIdentity) {
-        var alternates: [UInt16] = []
-        func attach(port: UInt16?) {
+        // 备用口按「主口的下一档、再下一档」排序（7000 → 7001 → 临时
+        // 口轮换），探针的阶梯重试顺着轮换方向走；nil ＝ 系统临时口。
+        // 主口是哪一档，另外两档就都听上——iOS 硬拨固定口时不缺席。
+        let auxPorts: [UInt16?]
+        switch primaryPort {
+        case 7000: auxPorts = [7001, nil]
+        case 7001: auxPorts = [nil, 7000]
+        default: auxPorts = [7000, 7001]   // 主口是系统临时口
+        }
+        var alternateSlots: [Int: UInt16] = [:]
+        func attach(slot: Int, port: UInt16?) {
             do {
                 let aux = try NWListener(using: .tcp, on: port.flatMap { NWEndpoint.Port(rawValue: $0) } ?? .any)
                 aux.newConnectionHandler = { [weak self, weak aux] connection in
@@ -155,11 +164,11 @@ final class NativeReceiver {
                     guard let self, let aux else { return }
                     switch state {
                     case .ready:
-                        guard let actual = aux.port?.rawValue, actual != primaryPort,
-                              !alternates.contains(actual) else { return }
-                        alternates.append(actual)
+                        guard let actual = aux.port?.rawValue, actual != primaryPort else { return }
+                        alternateSlots[slot] = actual
                         self.log(CWL("备用监听：端口 {1} 已就绪（只接收，不发布 Bonjour）", [String(describing: actual)]))
-                        let snapshot = alternates
+                        // 按档位顺序回报（就绪先后不定，阶梯顺序不能乱）。
+                        let snapshot = [0, 1].compactMap { alternateSlots[$0] }
                         DispatchQueue.main.async { [weak self] in self?.onAlternatePorts?(snapshot) }
                     case .failed(let error):
                         self.log(CWL("备用监听：端口 {1} 未能就绪：{2}（不影响主链路）",
@@ -174,8 +183,7 @@ final class NativeReceiver {
                     [String(describing: port.map(String.init) ?? "临时")]))
             }
         }
-        attach(port: 7001 == primaryPort ? nil : 7001)
-        attach(port: nil)   // 系统临时端口（兜底臂）
+        for (slot, port) in auxPorts.enumerated() { attach(slot: slot, port: port) }
     }
 
     private func fail(_ message: String) {
