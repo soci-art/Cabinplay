@@ -871,7 +871,8 @@ struct ContentView: View {
         // 本轮车机会话内、本机 CarPlay 重开时用；会话结束即作废，绝不
         // 留给下一次单独启动拿旧 DIRECT- 名去连死网络。
         if let ssid = info.ssid, !ssid.isEmpty {
-            LocalCarPlaySession.storeCarCredentials(ssid: ssid, password: info.psk)
+            LocalCarPlaySession.storeCarCredentials(ssid: ssid, password: info.psk,
+                channel: info.freq.flatMap { LocalCarPlaySession.channel(forFreqMHz: $0) })
             appendLog("UCar 连接：车机网络「\(ssid)」的凭据已静默存下并标为本轮新鲜（只在本轮车机会话内供本机 CarPlay 重开时用）")
         }
         if carLinkRunning {

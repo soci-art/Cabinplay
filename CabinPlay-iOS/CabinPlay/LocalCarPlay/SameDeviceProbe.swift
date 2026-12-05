@@ -61,7 +61,26 @@ final class SameDeviceProbe {
         controlConnected = true
         stage(CWL("CarPlay 控制连接已建立，正在协商会话"))
     }
+
+    /// 补发 0x5703 配件 Wi-Fi 配置（来历见 AccessoryMessages 的
+    /// wifiConfiguration 注释）：识别一过先发一次、每次发
+    /// StartSession 前再发一次；系统若发 0x5702 来问，也回这条。
+    /// 构造失败（名字/密码/信道不合法）只打日志跳过，不掀翻会话——
+    /// 它是实验性补发，不能反过来把原本能走的流程弄死。
+    private func sendWiFiConfiguration(_ configuration: ReceiverConfiguration) {
+        do {
+            try send(AccessoryMessages.wifiConfiguration(ssid: configuration.ssid,
+                password: configuration.password, channel: configuration.wifiChannel))
+            onLog?(CWL("已发送配件 Wi-Fi 配置（0x5703）：网络「{1}」信道 {2} 安全 {3}",
+                [String(describing: configuration.ssid), String(describing: configuration.wifiChannel),
+                 String(describing: AccessoryMessages.securityValue(forPassword: configuration.password))]))
+        } catch {
+            onLog?(CWL("配件 Wi-Fi 配置（0x5703）没发成：{1}", [String(describing: error)]))
+        }
+    }
+
     private func requestSession(_ configuration: ReceiverConfiguration) throws {
+        sendWiFiConfiguration(configuration)
         let wifi = try AccessoryMessages.WiFi(ssid: configuration.ssid, password: configuration.password, channel: configuration.wifiChannel)
         try send(AccessoryMessages.startSession(address: configuration.address, port: configuration.port,
             deviceID: configuration.deviceID, wifi: wifi))
@@ -123,7 +142,10 @@ final class SameDeviceProbe {
         case 0xaa04: finish(CWL("iOS 拒绝了配件认证（0xAA04）"))
         case 0xaa05: authenticated = true; stage(CWL("iOS 已接受配件认证"))
         case 0x1d00: try send(AccessoryMessages.identification(name: configuration.name, deviceID: configuration.deviceID))
-        case 0x1d02: identified = true; stage(CWL("iOS 已接受配件识别，正在等待 CarPlay 可用通知"))
+        case 0x1d02:
+            identified = true; stage(CWL("iOS 已接受配件识别，正在等待 CarPlay 可用通知"))
+            sendWiFiConfiguration(configuration)
+        case 0x5702: sendWiFiConfiguration(configuration)
         case 0x1d03:
             let rejected = message.parameters.map { String(format: "%04X:%@", $0.id, $0.value.prefix(32).map { String(format: "%02X", $0) }.joined()) }.joined(separator: ",")
             finish(CWL("iOS 拒绝了配件识别（0x1D03）：{1}", [String(describing: rejected)]))

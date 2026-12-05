@@ -159,10 +159,39 @@ final class LocalCarPlaySession: ObservableObject {
         credsFreshFlag && credsBootID == processBootID && !savedSSID.isEmpty
     }
 
+    /// 车机 ServerInfo 的 freq（MHz）换算 Wi-Fi 信道号：报给系统
+    /// 的信道必须跟车机 AP 实际所在信道一致——以前写死 36，实测
+    /// 两台车正好在 5180（信道 36）没暴露，换个信道的车就会报
+    /// 错（Grace 2026-12-05 指出）。2.4G：(freq-2407)/5（2484 是
+    /// 信道 14 单独算）；5G：(freq-5000)/5。算不出或越界（WiFi
+    /// 校验只收 1...196）返回 nil，调用方退回默认 36。
+    static func channel(forFreqMHz freq: Int) -> UInt8? {
+        let value: Int
+        switch freq {
+        case 2412...2472: value = (freq - 2407) / 5
+        case 2484: value = 14
+        case 5180...5885: value = (freq - 5000) / 5
+        default: return nil
+        }
+        guard (1...196).contains(value) else { return nil }
+        return UInt8(value)
+    }
+
+    /// 本轮车机网络的信道（由 ServerInfo 的 freq 换算，随新鲜凭据
+    /// 一起存）：0 = 不知道。只有新鲜凭据档读它，其余路径仍用
+    /// 默认 36。
+    static var carWiFiChannel: UInt8 {
+        get { UInt8(clamping: UserDefaults.standard.integer(forKey: "cabinplay.carWifiChannel")) }
+        set { UserDefaults.standard.set(Int(newValue), forKey: "cabinplay.carWifiChannel") }
+    }
+
     /// ServerInfo 带回车机网络凭据时走这里存：打时间戳＋本进程标记，
     /// 并标为新鲜。只有新鲜凭据才许报进本机 CarPlay 的启动配置。
-    static func storeCarCredentials(ssid: String, password: String?) {
+    /// channel 是 freq 换算出的车机 AP 信道（换算不出传 nil，旧值
+    /// 不留用、清零退回默认）。
+    static func storeCarCredentials(ssid: String, password: String?, channel: UInt8? = nil) {
         savedSSID = ssid
+        carWiFiChannel = channel ?? 0
         if let password { savedPassword = password }
         // psk 同时按网络名入成对存储（DIRECT- 名也存）：本轮新鲜凭据档
         // 之外再用到这个名字时（比如 App 重启后手机还连在这个网络上）
@@ -179,6 +208,7 @@ final class LocalCarPlaySession: ObservableObject {
     /// DIRECT- 名从此不许再被本机 CarPlay 启动引用。
     static func invalidateCarCredentials() {
         credsFreshFlag = false
+        carWiFiChannel = 0
     }
 
     /// 读到过的「当前基础设施网络」名（非车机临时 DIRECT- 网络）：系统
@@ -343,7 +373,7 @@ final class LocalCarPlaySession: ObservableObject {
 
     /// pickWiFiIdentity 的结果：选到成对身份／选到名字但缺密码／没名字。
     private enum WiFiIdentityPick {
-        case ready(ssid: String, password: String, source: String)
+        case ready(ssid: String, password: String, source: String, channel: UInt8?)
         case missingPassword(ssid: String)
         case none
     }
@@ -363,7 +393,8 @@ final class LocalCarPlaySession: ObservableObject {
         // 那份存储里没有它，也不许串过来用。
         if wifiScope == .carLink, Self.carCredentialsFresh {
             return .ready(ssid: Self.savedSSID, password: Self.savedPassword,
-                          source: "本轮车机会话刚带回的凭据（新鲜）")
+                          source: "本轮车机会话刚带回的凭据（新鲜）",
+                          channel: Self.carWiFiChannel > 0 ? Self.carWiFiChannel : nil)
         }
         var candidates: [(ssid: String, source: String)] = []
         if let live = UCarNetworkJoiner.currentSSID(), !live.isEmpty {
@@ -382,11 +413,11 @@ final class LocalCarPlaySession: ObservableObject {
         }
         for candidate in candidates {
             if let password = Self.pairedPassword(for: candidate.ssid, scope: wifiScope) {
-                return .ready(ssid: candidate.ssid, password: password, source: candidate.source)
+                return .ready(ssid: candidate.ssid, password: password, source: candidate.source, channel: nil)
             }
             if Self.isOpenNetwork(candidate.ssid, scope: wifiScope) {
                 return .ready(ssid: candidate.ssid, password: "",
-                              source: candidate.source + "（已标无密码）")
+                              source: candidate.source + "（已标无密码）", channel: nil)
             }
         }
         if let first = candidates.first {
@@ -448,9 +479,9 @@ final class LocalCarPlaySession: ObservableObject {
         // 中止（空密码等于谎报开放网络，iOS 会沉默不回连）；连名字都
         // 没有才落到下面的定位授权分流。
         switch pickWiFiIdentity() {
-        case .ready(let ssid, let password, let source):
+        case .ready(let ssid, let password, let source, let channel):
             beginStart(address: address, identity: loadedIdentity,
-                       wifi: (ssid, password, source))
+                       wifi: (ssid, password, source, channel))
         case .missingPassword(let ssid):
             phase = .failed("「\(ssid)」的密码还没存过")
             onLog?("本机 CarPlay：启动中止——「\(ssid)」这个 Wi-Fi 的密码还没存过。去\(wifiPairLocation)把名字和密码成对填一次，以后就能直接启动")
@@ -465,7 +496,7 @@ final class LocalCarPlaySession: ObservableObject {
 
     /// 身份选定后真正拉起接收端（start 直启与授权续启共用）。
     private func beginStart(address: String, identity loadedIdentity: AccessoryIdentity,
-                            wifi: (ssid: String, password: String, source: String)) {
+                            wifi: (ssid: String, password: String, source: String, channel: UInt8?)) {
         let params = startParams ?? (1280, 720, 30)
         let width = params.width, height = params.height, fps = params.fps
         var config = ReceiverConfiguration(
@@ -475,6 +506,9 @@ final class LocalCarPlaySession: ObservableObject {
             password: wifi.password,
             deviceID: ReceiverConfiguration.persistentDeviceID())
         config.port = 7001
+        // 信道只在新鲜车机凭据档有真值（freq 换算）；其余路径
+        // channel 为 nil，沿用 ReceiverConfiguration 默认 36。
+        config.wifiChannel = wifi.channel ?? config.wifiChannel
         config.width = width
         config.height = height
         config.maxFPS = fps
@@ -499,7 +533,7 @@ final class LocalCarPlaySession: ObservableObject {
         // 密码只打位数、绝不打原文：下一份日志能直接核对喂给
         // StartSession 的密码非空（空密码卡死就是这么对出来的）。
         let passwordNote = wifi.password.isEmpty ? "无密码（开放网络）" : "密码 \(wifi.password.count) 位"
-        onLog?("本机 CarPlay：启动中——本机地址 \(address):7001，画面 \(width)×\(height) @\(fps)，Wi-Fi「\(wifi.ssid)」\(passwordNote)（来源：\(wifi.source)）")
+        onLog?("本机 CarPlay：启动中——本机地址 \(address):7001，画面 \(width)×\(height) @\(fps)，Wi-Fi「\(wifi.ssid)」\(passwordNote)，信道 \(config.wifiChannel)（来源：\(wifi.source)）")
         // 保活不在这里开：它一开就抢先激活音频会话（SoloAmbient），而
         // 今天卡 StartSession 的轮次（14:25/14:31/14:56）全都开了保活、
         // 出画的轮次（13:08/14:20）都没开——时机嫌疑最大。改为首帧送入
@@ -559,9 +593,9 @@ final class LocalCarPlaySession: ObservableObject {
                 // 读到名只是第一步：密码必须从成对存储按名取，取不到就
                 // 明确中止——旧口径在这里拼空密码硬启，正是卡死来源。
                 switch self.pickWiFiIdentity() {
-                case .ready(let ssid, let password, let source):
+                case .ready(let ssid, let password, let source, let channel):
                     self.beginStart(address: pending.address, identity: pending.identity,
-                                    wifi: (ssid, password, source))
+                                    wifi: (ssid, password, source, channel))
                 case .missingPassword(let ssid):
                     self.phase = .failed("「\(ssid)」的密码还没存过")
                     self.onLog?("本机 CarPlay：启动中止——名字读到了（「\(ssid)」），但这个 Wi-Fi 的密码还没存过。去\(wifiPairLocation)把名字和密码成对填一次，以后就能直接启动")
