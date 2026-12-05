@@ -820,6 +820,17 @@ struct ContentView: View {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
                     guard ReceiverConfiguration.wifiIPv4Address() == local,
                           carLinkRunning || clinkFlow.isActive else { return }
+                    // iOS 已经回连就绝不停：入网时 DHCP 地址先给一个、
+                    // 随后落稳成另一个是常态，接收端监听通配地址、
+                    // Bonjour 按当前地址解析，iOS 从新地址连过来不受
+                    // 影响——2026-12-05 B 的 0.1.6 日志实锤：回连成功
+                    // 1.8 秒后这里把整条会话停掉，画面没出就断，之后
+                    // 手机侧状态卡住再没回连。地址只更新记账，不重连。
+                    if localSession.controlConnected {
+                        appendLog("网络变化：Wi-Fi 地址已变为 \(local)，但 CarPlay 已经回连成功，不停会话（新地址不影响正在跑的连接）")
+                        flowLocalIP = local
+                        return
+                    }
                     appendLog("网络变化：Wi-Fi 地址稳定为 \(local)，停掉当前 CarLink 重走候选试序")
                     CarLinkCore.shared.stop()
                     carLinkState = .idle
