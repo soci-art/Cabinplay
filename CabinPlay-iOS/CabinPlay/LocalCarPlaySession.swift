@@ -505,7 +505,9 @@ final class LocalCarPlaySession: ObservableObject {
             ssid: wifi.ssid,
             password: wifi.password,
             deviceID: ReceiverConfiguration.persistentDeviceID())
-        config.port = 7001
+        // 与上游一致：主端口 7000；7001 与系统临时端口由接收端额外监听，
+        // 作为 StartSession 的重试阶梯（见 NativeReceiver 的备用监听）。
+        config.port = 7000
         // 信道只在新鲜车机凭据档有真值（freq 换算）；其余路径
         // channel 为 nil，沿用 ReceiverConfiguration 默认 36。
         config.wifiChannel = wifi.channel ?? config.wifiChannel
@@ -661,6 +663,12 @@ final class LocalCarPlaySession: ObservableObject {
         receiver.onLog = { [weak self] in self?.onLog?("本机 CarPlay：\($0)") }
         sameDevice.onLog = { [weak self] in self?.onLog?("本机 CarPlay：\($0)") }
         bridge.onLog = { [weak self] in self?.onLog?($0) }
+        // 备用端口就绪后回填给探针：StartSession 的重试阶梯 = 7000 → 7001 → 临时。
+        receiver.onAlternatePorts = { [weak self] ports in
+            guard let self else { return }
+            self.onLog?("本机 CarPlay：备用接收端口已就绪 \(ports.map(String.init).joined(separator: "、"))（用于 StartSession 重试阶梯）")
+            self.sameDevice.setAlternatePorts(ports)
+        }
         receiver.onListening = { [weak self] port in
             guard let self, var config = self.configuration, let identity = self.identity else { return }
             config.port = port
