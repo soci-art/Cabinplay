@@ -7,30 +7,7 @@ struct ReceiverConfiguration {
     var address: String
     var ssid: String
     var password: String
-    /// RTSP 监听端口（诊断钩子，2026-12-06）。
-    ///
-    /// 背景：三台故障车共 119 次 `:7001` 的 StartSession 全部没有回连，
-    /// 唯一一次成功用的是系统临时端口（58977，24 ms 就回连）。为做 A/B，
-    /// 这里加一个临时钩子：调用方（LocalCarPlaySession）固定把 port 设
-    /// 成 7001，钩子按设置键把它改写成实验臂——
-    ///   "7001"    → 保持 7001（现状）
-    ///   "7000"    → 7000
-    ///   "dynamic" → 49152…65535 的随机端口（等同系统临时端口，冲突时
-    ///               NativeReceiver 已有 EADDRINUSE 回退）
-    /// 只改写「等于 7001 的那次赋值」，onListening 回填真实端口不会被二次
-    /// 改写。真实端口仍由 NativeReceiver 回传、Bonjour 与 StartSession 跟随。
-    /// 等定性完成后，正式实现应挪到 NativeReceiver 的端口选择处并配设置项。
-    var port: UInt16 = 7000 {
-        didSet {
-            guard port == 7001 else { return }
-            let raw = UserDefaults.standard.string(forKey: "cabinplay.rtspPortMode") ?? "dynamic"
-            switch raw {
-            case "7000": port = 7000
-            case "dynamic": port = UInt16.random(in: 49_152...65_535)
-            default: break
-            }
-        }
-    }
+    var port: UInt16 = 7000
     var width = 1280
     var height = 720
     var maxFPS = 60

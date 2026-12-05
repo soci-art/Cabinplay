@@ -40,6 +40,9 @@ final class NativeReceiver {
     /// throttling). The clink bridge consumes from here.
     var onVideoAccessUnit: ((Data, VideoCodec) -> Void)?
     var onFailure: (() -> Void)?
+    /// 备用端口（7001 与一个系统临时端口）就绪时回调，供上层把
+    /// StartSession 的重试阶梯排成 7000 → 7001 → 临时端口。
+    var onAlternatePorts: (([UInt16]) -> Void)?
 
     func start(configuration: ReceiverConfiguration, identity: AccessoryIdentity) {
         let listening = onListening
@@ -132,34 +135,47 @@ final class NativeReceiver {
         connection.start(queue: self.queue)
     }
 
-    /// 备用监听：7000 与 7001 里除去主端口的那几个，只接收、不发布
-    /// Bonjour；任何一个起不来都只打日志，绝不影响主链路。
+    /// 备用监听（2026-12-06）：主端口之外再听 7001 和一个系统临时端口，
+    /// 只接不发布 Bonjour；端口就绪后回报给上层，用作 StartSession 的
+    /// 重试阶梯（7000 → 7001 → 临时）。任何一个起不来都只打日志。
     private func startAuxiliaryListeners(excluding primaryPort: UInt16,
                                          configuration: ReceiverConfiguration,
                                          identity: AccessoryIdentity) {
-        for port: UInt16 in [7000, 7001] where port != primaryPort {
-            guard let endpoint = NWEndpoint.Port(rawValue: port) else { continue }
+        var alternates: [UInt16] = []
+        func attach(port: UInt16?) {
             do {
-                let aux = try NWListener(using: .tcp, on: endpoint)
+                let aux = try NWListener(using: .tcp, on: port.flatMap { NWEndpoint.Port(rawValue: $0) } ?? .any)
                 aux.newConnectionHandler = { [weak self, weak aux] connection in
                     guard let self, let aux, self.auxiliaryListeners.contains(where: { $0 === aux }) else {
                         connection.cancel(); return
                     }
                     self.acceptConnection(connection, configuration: configuration, identity: identity)
                 }
-                aux.stateUpdateHandler = { [weak self] state in
-                    if case .failed(let error) = state {
-                        self?.log(CWL("备用监听端口 {1} 未能就绪：{2}",
-                            [String(describing: port), String(describing: error.localizedDescription)]))
+                aux.stateUpdateHandler = { [weak self, weak aux] state in
+                    guard let self, let aux else { return }
+                    switch state {
+                    case .ready:
+                        guard let actual = aux.port?.rawValue, actual != primaryPort,
+                              !alternates.contains(actual) else { return }
+                        alternates.append(actual)
+                        self.log(CWL("备用监听：端口 {1} 已就绪（只接收，不发布 Bonjour）", [String(describing: actual)]))
+                        let snapshot = alternates
+                        DispatchQueue.main.async { [weak self] in self?.onAlternatePorts?(snapshot) }
+                    case .failed(let error):
+                        self.log(CWL("备用监听：端口 {1} 未能就绪：{2}（不影响主链路）",
+                            [String(describing: port.map(String.init) ?? "临时"), String(describing: error.localizedDescription)]))
+                    default: break
                     }
                 }
                 aux.start(queue: queue)
                 auxiliaryListeners.append(aux)
-                log(CWL("备用监听：端口 {1} 已就绪（只接收，不发布 Bonjour）", [String(describing: port)]))
             } catch {
-                log(CWL("备用监听：端口 {1} 起不来（不影响主链路）", [String(describing: port)]))
+                log(CWL("备用监听：端口 {1} 起不来（不影响主链路）",
+                    [String(describing: port.map(String.init) ?? "临时")]))
             }
         }
+        attach(port: 7001 == primaryPort ? nil : 7001)
+        attach(port: nil)   // 系统临时端口（兜底臂）
     }
 
     private func fail(_ message: String) {
