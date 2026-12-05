@@ -6,8 +6,13 @@ import CoreGraphics
 final class NativeReceiver {
     private let queue = DispatchQueue(label: "TDSCarKit.receiver")
     private var listener: NWListener?
+    /// 只接收、不发布 Bonjour 的备用监听（2026-12-06）：iOS 到底按
+    /// StartSession 通告的端口拨、还是按 7000/7001 硬拨，现有证据两说
+    /// （上游 7000 有拨入记录，我们动态端口有过一次，7001 从未）。三个
+    /// 端口同时听，通告仍只报主端口，覆盖两种行为。
     private var connections: [UUID: NWConnection] = [:]
     private var sessions: [UUID: SessionState] = [:]
+    private var auxiliaryListeners: [NWListener] = []
     /// Access units handed to the main thread but not yet consumed. Over the limit, the local
     /// display skips to the next keyframe instead of dropping arbitrary (dependent) P-frames.
     private var localInFlight = 0
@@ -77,6 +82,7 @@ final class NativeReceiver {
                 case .ready:
                     guard let actualPort = candidate.port?.rawValue else { self.fail(CWL("监听器未获得端口")); return }
                     self.log(CWL("原生 RTSP 监听器已在端口 {1} 就绪", [String(describing: actualPort)]))
+                    self.startAuxiliaryListeners(excluding: actualPort, configuration: configuration, identity: identity)
                     DispatchQueue.main.async { onReady?(actualPort) }
                 case .failed(let error):
                     if port != nil, case .posix(.EADDRINUSE) = error {
@@ -88,27 +94,10 @@ final class NativeReceiver {
                 }
             }
             candidate.newConnectionHandler = { [weak self, weak candidate] connection in
-                guard let self, self.generation == generation, self.listener === candidate,
-                      self.connections.count < 8 else { connection.cancel(); return }
-                let id = UUID(); self.connections[id] = connection
-                let state = SessionState(credentials: self.airPlayIdentity)
-                state.setup?.onLog = { [weak self] in self?.log($0) }
-                self.sessions[id] = state
-                if case .hostPort(let host, _) = connection.endpoint { state.peerAddress = "\(host)" }
-                connection.stateUpdateHandler = { [weak self, weak connection] update in
-                    guard let self, let connection else { return }
-                    switch update {
-                    case .ready:
-                        self.log(CWL("收到控制连接"))
-                        self.lastControlSessionID = id
-                        DispatchQueue.main.async { [weak self] in self?.onControlConnected?() }
-                        self.receive(connection, id: id, state: state, configuration: configuration, identity: identity)
-                    case .failed, .cancelled:
-                        state.media?.stop(); self.sessions.removeValue(forKey: id); self.connections.removeValue(forKey: id)
-                    default: break
-                    }
+                guard let self, let candidate, self.generation == generation, self.listener === candidate else {
+                    connection.cancel(); return
                 }
-                connection.start(queue: self.queue)
+                self.acceptConnection(connection, configuration: configuration, identity: identity)
             }
             candidate.start(queue: queue)
         } catch let error as NWError {
@@ -118,6 +107,61 @@ final class NativeReceiver {
             } else { fail(CWL("无法创建监听器：{1}", [String(describing: error.localizedDescription)])) }
         } catch { fail(CWL("无法创建监听器：{1}", [String(describing: error)])) }
     }
+    /// 把一条进来的连接接成配件会话（主监听与备用监听共用）。
+    private func acceptConnection(_ connection: NWConnection, configuration: ReceiverConfiguration,
+                                  identity: AccessoryIdentity) {
+        guard connections.count < 8 else { connection.cancel(); return }
+        let id = UUID(); connections[id] = connection
+        let state = SessionState(credentials: airPlayIdentity)
+        state.setup?.onLog = { [weak self] in self?.log($0) }
+        sessions[id] = state
+        if case .hostPort(let host, _) = connection.endpoint { state.peerAddress = "\(host)" }
+        connection.stateUpdateHandler = { [weak self, weak connection] update in
+            guard let self, let connection else { return }
+            switch update {
+            case .ready:
+                self.log(CWL("收到控制连接"))
+                self.lastControlSessionID = id
+                DispatchQueue.main.async { [weak self] in self?.onControlConnected?() }
+                self.receive(connection, id: id, state: state, configuration: configuration, identity: identity)
+            case .failed, .cancelled:
+                state.media?.stop(); self.sessions.removeValue(forKey: id); self.connections.removeValue(forKey: id)
+            default: break
+            }
+        }
+        connection.start(queue: self.queue)
+    }
+
+    /// 备用监听：7000 与 7001 里除去主端口的那几个，只接收、不发布
+    /// Bonjour；任何一个起不来都只打日志，绝不影响主链路。
+    private func startAuxiliaryListeners(excluding primaryPort: UInt16,
+                                         configuration: ReceiverConfiguration,
+                                         identity: AccessoryIdentity) {
+        for port: UInt16 in [7000, 7001] where port != primaryPort {
+            guard let endpoint = NWEndpoint.Port(rawValue: port) else { continue }
+            do {
+                let aux = try NWListener(using: .tcp, on: endpoint)
+                aux.newConnectionHandler = { [weak self, weak aux] connection in
+                    guard let self, let aux, self.auxiliaryListeners.contains(where: { $0 === aux }) else {
+                        connection.cancel(); return
+                    }
+                    self.acceptConnection(connection, configuration: configuration, identity: identity)
+                }
+                aux.stateUpdateHandler = { [weak self] state in
+                    if case .failed(let error) = state {
+                        self?.log(CWL("备用监听端口 {1} 未能就绪：{2}",
+                            [String(describing: port), String(describing: error.localizedDescription)]))
+                    }
+                }
+                aux.start(queue: queue)
+                auxiliaryListeners.append(aux)
+                log(CWL("备用监听：端口 {1} 已就绪（只接收，不发布 Bonjour）", [String(describing: port)]))
+            } catch {
+                log(CWL("备用监听：端口 {1} 起不来（不影响主链路）", [String(describing: port)]))
+            }
+        }
+    }
+
     private func fail(_ message: String) {
         log(message); stopOnQueue()
         DispatchQueue.main.async { [weak self] in self?.onFailure?() }
@@ -218,6 +262,7 @@ final class NativeReceiver {
     }
     private func stopOnQueue() {
         generation = UUID(); listener?.cancel(); listener = nil
+        auxiliaryListeners.forEach { $0.cancel() }; auxiliaryListeners.removeAll()
         localSkipping = false; keyframeWantedSince = nil; keyframeLastSent = nil; keyframeAttempts = 0
         touchSlots.reset()
         for connection in connections.values { connection.cancel() }
