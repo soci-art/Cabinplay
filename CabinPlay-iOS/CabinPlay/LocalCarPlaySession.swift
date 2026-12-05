@@ -94,6 +94,8 @@ final class LocalCarPlaySession: ObservableObject {
     private let keepAlive = BackgroundKeepAlive()
     @Published private(set) var keepAliveActive = false
     private var identity: AccessoryIdentity?
+    /// 备用端口（7001、系统临时端口）在探针启动前就可能回填，先存着。
+    private var pendingAlternatePorts: [UInt16] = []
     private var configuration: ReceiverConfiguration?
     private var startParams: (width: Int, height: Int, fps: Int)?
     /// 本次启动的地址是上层兜底给的（不保证已在网卡上）：beginStart
@@ -666,6 +668,7 @@ final class LocalCarPlaySession: ObservableObject {
         // 备用端口就绪后回填给探针：StartSession 的重试阶梯 = 7000 → 7001 → 临时。
         receiver.onAlternatePorts = { [weak self] ports in
             guard let self else { return }
+            self.pendingAlternatePorts = ports
             self.onLog?("本机 CarPlay：备用接收端口已就绪 \(ports.map(String.init).joined(separator: "、"))（用于 StartSession 重试阶梯）")
             self.sameDevice.setAlternatePorts(ports)
         }
@@ -676,6 +679,11 @@ final class LocalCarPlaySession: ObservableObject {
             self.phase = .linking
             self.onLog?("本机 CarPlay：接收端已在 \(port) 端口就绪，开始发布本机配件端点")
             self.sameDevice.start(configuration: config, identity: identity)
+            // 备用端口可能先于探针启动就绪（setAlternatePorts 在未 active
+            // 时会丢掉），这里补一次，保证 7000→7001→临时 的阶梯完整。
+            if !self.pendingAlternatePorts.isEmpty {
+                self.sameDevice.setAlternatePorts(self.pendingAlternatePorts)
+            }
         }
         sameDevice.onFinished = { [weak self] message in
             guard let self else { return }
