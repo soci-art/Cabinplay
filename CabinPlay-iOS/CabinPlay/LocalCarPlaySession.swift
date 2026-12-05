@@ -54,6 +54,11 @@ final class LocalCarPlaySession: ObservableObject {
 
     @Published private(set) var phase: Phase = .idle
     @Published private(set) var controlConnected = false
+    /// StartSession 发出 15 秒仍没等到系统回连时为真（与日志里的
+    /// 无回连提示同一个计时器）：界面据此在状态卡里给用户一行
+    /// 提醒——首次连接最长可能等一分钟，免得用户以为坏了就退出。
+    /// 连上、停止、重新发起都会清掉。
+    @Published private(set) var callbackWaitLong = false
     /// 本轮会话是否真正连上过（控制连接建立过）：连上那一刻据此落
     /// 「上次会话连上过」标记，stop() 收尾时再冗余落一次
     /// （见 preRotationPending）。
@@ -102,8 +107,11 @@ final class LocalCarPlaySession: ObservableObject {
     /// 换通告端口可能被 iOS 无视（它只认每条链路的第一个请求）。
     /// beginStart 取当前档并立刻进一档，任何路径的整轮重开（35 秒
     /// 反应式轮换、上层重试、凭据续启）都自动升级；控制连接一旦
-    /// 连上，档位归零，下次全新连接仍从 7000 起。
-    private var primaryPortRung = 0
+    /// 连上，把赢的档存下来（见 lastUsedPrimaryRung），下次全新
+    /// 连接直接从赢档起步——那一分钟的阶梯一台车最多走一次。
+    private var primaryPortRung = UserDefaults.standard.integer(forKey: "cabinplay.primaryPortRung")
+    /// 本轮 beginStart 实际用的档：连上时据此记赢家。
+    private var lastUsedPrimaryRung = 0
     private static let primaryPortCycle: [UInt16] = [7000, 7001, 0]
     private var configuration: ReceiverConfiguration?
     private var startParams: (width: Int, height: Int, fps: Int)?
@@ -521,6 +529,7 @@ final class LocalCarPlaySession: ObservableObject {
         // 两档由接收端作备用监听（见 NativeReceiver 的备用监听），
         // StartSession 在链路内还有一轮阶梯重试。
         let rung = primaryPortRung
+        lastUsedPrimaryRung = rung
         primaryPortRung = (primaryPortRung + 1) % Self.primaryPortCycle.count
         config.port = Self.primaryPortCycle[rung]
         onLog?("本机 CarPlay：本轮主端口 \(config.port == 0 ? "系统临时口" : String(config.port))（轮换第 \(rung + 1) 档：7000 → 7001 → 临时口）")
@@ -648,6 +657,7 @@ final class LocalCarPlaySession: ObservableObject {
         keepAliveActive = false
         phase = .idle
         controlConnected = false
+        callbackWaitLong = false
         boundAddress = nil
         firstDisplayedAt = nil
         previewSets = nil
@@ -709,8 +719,12 @@ final class LocalCarPlaySession: ObservableObject {
             guard let self else { return }
             self.controlConnected = true
             self.connectedThisSession = true
-            // 主端口轮换归零：这轮连上了，下次全新连接从 7000 起。
-            self.primaryPortRung = 0
+            // 主端口轮换记住赢家：这轮用的档存下来，下次全新连接
+            // 直接从这档起步，不再从头走阶梯。
+            self.primaryPortRung = self.lastUsedPrimaryRung
+            UserDefaults.standard.set(self.lastUsedPrimaryRung, forKey: "cabinplay.primaryPortRung")
+            self.onLog?("本机 CarPlay：已记住回连端口档（第 \(self.lastUsedPrimaryRung + 1) 档），下次连接直接从这档起步")
+            self.callbackWaitLong = false
             // 预轮换标记当场落：先清上一轮的旧标记，再按本次连上重新
             // 落——不等会话结束，因为断开/杀 App 等结束路径不保证经
             // 过 stop()（见 preRotationPending 的注释）。此刻起这轮会
@@ -846,8 +860,10 @@ final class LocalCarPlaySession: ObservableObject {
     /// 会话——残留会话卡住时重启手机通常能清掉，它自己接上也会继续。
     private func scheduleNoCallbackHint() {
         noCallbackHintWork?.cancel()
+        callbackWaitLong = false
         let item = DispatchWorkItem { [weak self] in
             guard let self, self.isRunning, !self.controlConnected else { return }
+            self.callbackWaitLong = true
             self.onLog?("本机 CarPlay：系统 CarPlay 一直没回连——今天连失败多次时系统里可能卡了残留会话，重启手机后再试通常能恢复（会话没停，它自己接上会继续走）")
         }
         noCallbackHintWork = item

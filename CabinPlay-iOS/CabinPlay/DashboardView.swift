@@ -24,6 +24,7 @@ struct DashboardView: View {
     let localPhaseFailed: Bool
     let localStreaming: Bool
     let localSessionRunning: Bool
+    let localCallbackWaitLong: Bool
     let onToggleCarPlay: () -> Void
     // CarLink（纯状态）
     let carLinkState: CarLinkCore.State
@@ -472,6 +473,11 @@ struct DashboardView: View {
                       ok: carLinkState == .playing)
             statusRow("后台保活", state: keepAliveActive ? "已开启（回桌面/锁屏不断）" : "未开启",
                       ok: keepAliveActive)
+            if localCallbackWaitLong && !localStreaming {
+                Text("还在等系统回连：首次连接最长可能要一分钟左右，正在自动尝试。请不要退出 App、不要断开 Wi-Fi，连上会自动出画。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
             if carLinkState == .playing && localStreaming {
                 Text("已上车：CarPlay 画面正在车机上显示，车机触摸能直接操作")
                     .font(.footnote.weight(.medium))

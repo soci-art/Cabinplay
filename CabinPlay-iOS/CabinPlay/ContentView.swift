@@ -166,6 +166,7 @@ struct ContentView: View {
                     localPhaseFailed: localSession.phase.isFailed,
                     localStreaming: localSession.phase == .streaming,
                     localSessionRunning: localSession.isRunning,
+                    localCallbackWaitLong: localSession.callbackWaitLong,
                     onToggleCarPlay: { toggleLocalCarPlay() },
                     carLinkState: carLinkState,
                     carLinkRunning: carLinkRunning,
