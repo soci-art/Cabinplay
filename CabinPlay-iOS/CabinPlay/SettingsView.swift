@@ -110,9 +110,9 @@ struct SettingsView: View {
                     }
                 }
             }
-            if case .available(_, _, let pageURL, let asset) = updateChecker.status {
+            if case .available(_, _, _, let asset) = updateChecker.status {
                 Divider()
-                row { updateActionRow(pageURL: pageURL, asset: asset) }
+                row { updateActionRow(asset: asset) }
             }
             Divider()
             row {
@@ -139,22 +139,24 @@ struct SettingsView: View {
     /// 软件更新的第二行（有新版时才出现）：在 App 里直接下载新包，
     /// 带进度、能取消；下完自动弹分享菜单，包留在 App 里、之后点
     /// 「分享」还能再发。装更新仍要去签名工具签了再装（系统不让
-    /// App 自己装），这一行省的是去网页翻发行版找附件的步骤。
+    /// App 自己装）。不设去发行页的入口（2026-12-06 Grace 定）：
+    /// 左边是「新版安装包」标签，下载按钮在右边，与其他行同款排版。
     @ViewBuilder
-    private func updateActionRow(pageURL: URL, asset: UpdateChecker.Asset?) -> some View {
+    private func updateActionRow(asset: UpdateChecker.Asset?) -> some View {
         switch updateChecker.downloadState {
         case .none:
             HStack {
+                Text("新版安装包")
+                Spacer()
                 if asset != nil {
                     Button("下载") {
                         downloadTapped = true
                         updateChecker.startDownload()
                     }
                     .foregroundStyle(Color.sunsetAccent)
+                } else {
+                    Text("暂无").foregroundStyle(.secondary)
                 }
-                Spacer()
-                Link("去发行页", destination: pageURL)
-                    .foregroundStyle(.secondary)
             }
         case .downloading(let fraction):
             VStack(alignment: .leading, spacing: 6) {
