@@ -237,7 +237,8 @@ struct ContentView: View {
             .tag(1)
 
             NavigationStack {
-                SettingsView(updateChecker: updateChecker)
+                SettingsView(updateChecker: updateChecker,
+                             sessionRunning: localSession.isRunning || carLifeSession.running)
             }
             .tabItem { Label("设置", systemImage: "gearshape") }
             .tag(2)

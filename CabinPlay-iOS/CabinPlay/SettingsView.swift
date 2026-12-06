@@ -22,10 +22,30 @@ struct SettingsView: View {
     /// 更新检查由根层（ContentView）持有：打开 App 时就查、查到新版
     /// 全局弹窗提醒；设置页这里共用同一个检查器显示状态与下载入口。
     @ObservedObject var updateChecker: UpdateChecker
+    /// 任一本机 CarPlay 会话（CarLink / CarLife）在跑时为真：身份只能
+    /// 在会话完全停止后换（配置在会话启动时现取，运行中换会让同一
+    /// 会话前后身份不一致），重置按钮据此先拦一道。
+    let sessionRunning: Bool
     /// 本轮是用户刚点下载下完的 → 自动弹一次分享菜单（以前下好的不弹）。
     @State private var downloadTapped = false
     @State private var sharePresented = false
     @State private var cacheBytes: Int64 = 0
+    /// 重置身份的弹窗三态：会话在跑先拦（busy）、先提醒去系统设置
+    /// 忽略这辆车（reminder）、换完报新名字（done）。
+    @State private var identityAlert: IdentityAlert?
+    @State private var currentIdentityName = ReceiverConfiguration.accessoryName()
+    @State private var newIdentityName = ""
+
+    private enum IdentityAlert: Identifiable {
+        case busy, reminder, done
+        var id: Int {
+            switch self {
+            case .busy: return 0
+            case .reminder: return 1
+            case .done: return 2
+            }
+        }
+    }
 
     private var versionText: String {
         // 版本号后面带上构建号（如 0.1.6(1)），不写「构建」二字
@@ -40,11 +60,32 @@ struct SettingsView: View {
         ScrollView {
             VStack(spacing: 16) {
                 section(title: "关于") { aboutCard }
+                section(title: "连接") { identityCard }
             }
             .padding()
         }
         .background(Color.pageBackground)
         .navigationTitle("设置")
+        .alert(item: $identityAlert) { kind in
+            switch kind {
+            case .busy:
+                return Alert(
+                    title: Text("先断开连接"),
+                    message: Text("正在连接或已连接时不能重置身份。先断开 CarLink / CarLife，再回来重置。"),
+                    dismissButton: .default(Text("好")))
+            case .reminder:
+                return Alert(
+                    title: Text("先去忽略这辆车"),
+                    message: Text("先去系统设置 → 通用 → CarPlay，点「\(currentIdentityName)」选「忽略这辆车」。忽略完回来点「已忽略，继续重置」。继续后 App 会换一套全新身份，下次连接时手机会弹出允许提示，点允许。"),
+                    primaryButton: .default(Text("已忽略，继续重置")) { doResetIdentity() },
+                    secondaryButton: .cancel(Text("取消")))
+            case .done:
+                return Alert(
+                    title: Text("已换新身份"),
+                    message: Text("新身份是「\(newIdentityName)」。回 Carlink 页重新连接试试，手机弹出允许提示时点允许。"),
+                    dismissButton: .default(Text("好")))
+            }
+        }
         .task {
             await updateChecker.check()
             refreshCacheSize()
@@ -198,6 +239,42 @@ struct SettingsView: View {
                 .foregroundStyle(Color.sunsetAccent)
             }
         }
+    }
+
+    // MARK: 重置 CarPlay 身份（2026-12-06 Grace 定：设置页手动按钮，
+    // 能正常使用的用户不点就不受影响）
+    //
+    // 给「怎么都连不上」留的最后一招：系统收下 StartSession 不回连、
+    // 重启与忽略都试过还不行时，把配件身份整套换新（代数 +1：
+    // deviceID、名字、序列号全换，见 ReceiverConfiguration 的身份
+    // 代数），逼系统按新车走首次连接。点之前先弹窗提醒去系统设置
+    // 里忽略这辆车——旧名字记的那条记录也一并清掉，两头对齐。
+
+    private var identityCard: some View {
+        card {
+            row {
+                HStack {
+                    Text("重置 CarPlay 身份")
+                    Spacer()
+                    Button("重置") {
+                        identityAlert = sessionRunning ? .busy : .reminder
+                    }
+                    .foregroundStyle(Color.sunsetAccent)
+                }
+            }
+            Divider()
+            row {
+                Text("当前身份是「\(currentIdentityName)」。怎么都连不上时才用：重置后手机会把这台车当成新车重新连接。能正常连接的不要点。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func doResetIdentity() {
+        newIdentityName = ReceiverConfiguration.resetAccessoryIdentity()
+        currentIdentityName = newIdentityName
+        identityAlert = .done
     }
 
     // MARK: 清除缓存（网络缓存＋临时文件＋缓存目录＋已下载的更新包，

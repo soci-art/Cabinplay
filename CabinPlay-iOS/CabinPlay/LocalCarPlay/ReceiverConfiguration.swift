@@ -16,6 +16,9 @@ struct ReceiverConfiguration {
     var audioEnabled = true
     var rightHandDrive = false
     let deviceID: String
+    /// 配件序列号（识别信息里报给系统的那串）：默认与历史一致；
+    /// 重置身份后由 accessorySerial() 按代数给出新值（见下方身份代数）。
+    var serial = "SN000001"
     /// Physical width declared to the iPhone; larger values fit more (smaller) icons per page.
     var widthPhysicalMM = CarPlayInfo.defaultWidthPhysicalMM
     /// Square PNG (≤ 192 px) for the car button on the CarPlay home screen; nil hides it.
@@ -122,6 +125,47 @@ struct ReceiverConfiguration {
         let value = makeDeviceID()
         UserDefaults.standard.set(value, forKey: "receiverDeviceID")
         return value
+    }
+
+    // MARK: 配件身份代数（设置页「重置 CarPlay 身份」用）
+    //
+    // 系统给这台「车」记账不只看 deviceID：名字（Bonjour/识别信息）
+    // 与序列号也都是身份的一部分，而自动重试的反应式轮换只换
+    // deviceID 一层——2026-12-06 多位用户实证换了也不回连。设置页
+    // 的手动重置换整套：代数 +1 后，deviceID 重新生成、名字与序列
+    // 号按代数派生出新值，系统看到的是一台从没连过的新车。第 0 代
+    // ＝历史原样（名字 CabinPlay、序列号 SN000001、deviceID 照旧），
+    // 从不点重置的用户一切不受影响。
+
+    private static let identityGenerationKey = "cabinplay.identityGeneration"
+
+    static var identityGeneration: Int {
+        UserDefaults.standard.integer(forKey: identityGenerationKey)
+    }
+
+    /// 当前代数对外用的配件名字（Bonjour 发布名＋识别信息里的名字，
+    /// 也是系统设置 CarPlay 列表里显示的车名）。
+    static func accessoryName() -> String {
+        let generation = identityGeneration
+        return generation == 0 ? "CabinPlay" : "CabinPlay \(generation + 1)"
+    }
+
+    /// 当前代数的配件序列号，与 accessoryName() 同口径派生。
+    static func accessorySerial() -> String {
+        let generation = identityGeneration
+        return generation == 0 ? "SN000001" : String(format: "SN%06d", generation + 1)
+    }
+
+    /// 换一整套新身份：代数 +1 并轮换 deviceID，返回新名字（给界面
+    /// 提示用）。与 rotatePersistentDeviceID 同规矩：必须在会话完全
+    /// 停止后调用，配置在会话启动时现取（beginStart），运行中换会
+    /// 让同一会话前后身份不一致。配对凭据在 Keychain 独立一层，
+    /// 不受影响。
+    @discardableResult
+    static func resetAccessoryIdentity() -> String {
+        UserDefaults.standard.set(identityGeneration + 1, forKey: identityGenerationKey)
+        rotatePersistentDeviceID()
+        return accessoryName()
     }
 
     func validate(requiresLocalAddress: Bool = true, requiresWiFiCredentials: Bool = true) throws {

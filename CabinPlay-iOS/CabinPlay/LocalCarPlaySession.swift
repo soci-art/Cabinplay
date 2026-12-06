@@ -525,7 +525,7 @@ final class LocalCarPlaySession: ObservableObject {
         let params = startParams ?? (1280, 720, 30)
         let width = params.width, height = params.height, fps = params.fps
         var config = ReceiverConfiguration(
-            name: "CabinPlay",
+            name: ReceiverConfiguration.accessoryName(),
             address: address,
             ssid: wifi.ssid,
             password: wifi.password,
@@ -559,7 +559,9 @@ final class LocalCarPlaySession: ObservableObject {
             onLog?("本机 CarPlay：配置没过校验——\(error.localizedDescription)")
             return
         }
+        config.serial = ReceiverConfiguration.accessorySerial()
         configuration = config
+        onLog?("本机 CarPlay：配件身份——名字「\(config.name)」、序列号 \(config.serial)、标识 \(config.deviceID)（身份代数 \(ReceiverConfiguration.identityGeneration)）")
         boundAddress = address
         wireCallbacks()
         phase = .starting
