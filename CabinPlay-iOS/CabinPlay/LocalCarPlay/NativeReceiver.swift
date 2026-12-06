@@ -65,6 +65,30 @@ final class NativeReceiver {
             self.listen(configuration: configuration, identity: identity, port: configuration.port, onReady: listening)
         }
     }
+    /// 等回连超时时强制刷新 Bonjour 广播：把主监听的广播先下线
+    /// （系统侧收到 goodbye、清掉可能存旧的 mDNS 记录），约 1 秒后
+    /// 按原名与原 TXT 重新上线，随后回调上层重发 StartSession。
+    /// 只动广播、不动监听端口与已有连接；广播没在发或监听已换代
+    /// 时直接回调，不硬等。
+    func refreshBonjourRegistration(completion: @escaping () -> Void) {
+        queue.async { [weak self] in
+            guard let self, let current = self.listener, let service = current.service else {
+                DispatchQueue.main.async { completion() }
+                return
+            }
+            current.service = nil
+            self.log(CWL("Bonjour 广播已下线（goodbye），1 秒后重新注册"))
+            self.queue.asyncAfter(deadline: .now() + 1.0) { [weak self, weak current] in
+                guard let self, let current, self.listener === current else {
+                    DispatchQueue.main.async { completion() }
+                    return
+                }
+                current.service = service
+                self.log(CWL("Bonjour 广播已重新注册（等回连超时刷新）"))
+                DispatchQueue.main.async { completion() }
+            }
+        }
+    }
     private func listen(configuration: ReceiverConfiguration, identity: AccessoryIdentity, port: UInt16?, onReady: ((UInt16) -> Void)?) {
         let generation = self.generation
         do {

@@ -722,6 +722,12 @@ final class LocalCarPlaySession: ObservableObject {
                 self.sameDevice.setAlternatePorts(self.pendingAlternatePorts)
             }
         }
+        // 探针等回连超时（15 秒）：先让接收端重注册 Bonjour 广播，
+        // 完成后再由探针在原链路上重发 StartSession。
+        sameDevice.onBonjourRefresh = { [weak self] done in
+            guard let self else { done(); return }
+            self.receiver.refreshBonjourRegistration(completion: done)
+        }
         sameDevice.onFinished = { [weak self] message in
             guard let self else { return }
             if self.isRunning {

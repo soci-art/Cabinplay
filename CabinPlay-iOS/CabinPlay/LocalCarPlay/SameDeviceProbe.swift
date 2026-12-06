@@ -25,6 +25,9 @@ final class SameDeviceProbe {
     var onLog: ((String) -> Void)?
     var onFinished: ((String) -> Void)?
     var onStage: ((String) -> Void)?
+    /// 等回连超时后的刷新钩子（由上层接到接收端）：先重注册 Bonjour
+    /// 广播（goodbye＋重新上线），完成回调里再重发 StartSession。
+    var onBonjourRefresh: ((_ done: @escaping () -> Void) -> Void)?
 
     func start(configuration: ReceiverConfiguration, identity: AccessoryIdentity, expectsLocalControl: Bool = true) {
         stop(); active = true; self.identity = identity; self.configuration = configuration
@@ -182,6 +185,21 @@ final class SameDeviceProbe {
                         guard let self, self.active, self.generation == run, !self.controlConnected else { return }
                         let port = self.portForAttempt(index + 1, primary: configuration.port)
                         do { try self.requestSession(configuration, port: port) }
+                        catch { self.finish(CWL("会话重试失败：{1}", [String(describing: error)])) }
+                    }
+                }
+                // 阶梯走完、到 15 秒仍无回连：先重注册 Bonjour 再重发
+                // （xcertplay 的「无线无 TCP 恢复」第一级，2026-12-06
+                // 按 Grace 令加）：系统侧 mDNS 缓存可能存了旧记录，
+                // 广播下线重上线刷一遍，再在原链路上重发 0x5703＋
+                // StartSession（主端口）。
+                DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in
+                    guard let self, self.active, self.generation == run, !self.controlConnected else { return }
+                    guard let refresh = self.onBonjourRefresh else { return }
+                    self.onLog?(CWL("等回连超时（15 秒无连接）：先重注册 Bonjour 广播，完成后重发 StartSession"))
+                    refresh { [weak self] in
+                        guard let self, self.active, self.generation == run, !self.controlConnected else { return }
+                        do { try self.requestSession(configuration, port: configuration.port) }
                         catch { self.finish(CWL("会话重试失败：{1}", [String(describing: error)])) }
                     }
                 }
