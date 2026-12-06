@@ -31,7 +31,7 @@ struct SettingsView: View {
         // 版本号后面带上构建号（如 0.1.6(1)），不写「构建」二字
         // （Grace 2026-12-05 定）。以前只显版本号，同版换了构建
         // 在设置页看不出来。
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.7"
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.8"
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""
         return build.isEmpty ? version : "\(version)(\(build))"
     }
