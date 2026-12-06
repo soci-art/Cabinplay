@@ -146,6 +146,10 @@ struct ContentView: View {
     /// 连接尝试只弹一次，连上自动收起，会话停了重置。
     @State private var showWaitAlert = false
     @State private var waitAlertShownThisAttempt = false
+    /// CarLife 互斥弹窗（改法 2）：被挡下时弹一次，引导用户自己
+    /// 去 CarLife 页停止；挡下解除（真发起/会话停）后重置。
+    @State private var showCarLifeBlockAlert = false
+    @State private var carLifeBlockAlertShown = false
     @AppStorage("cabinplay.updateAlertDismissed") private var dismissedUpdateStamp = ""
     /// CarLife 的整套会话由根层持有：切 tab 不会把会话与输出摘掉。
     @StateObject private var carLifeSession = CarLifeSession()
@@ -302,6 +306,22 @@ struct ContentView: View {
             Button("知道了", role: .cancel) {}
         } message: {
             Text("首次连接这台车会慢一些，最长可能要一分钟左右，正在自动尝试。请不要退出 App、不要断开 Wi-Fi，连上后会自动出画。")
+        }
+        .onChange(of: localSession.blockedByCarLife) { _, blocked in
+            if blocked && !carLifeBlockAlertShown {
+                carLifeBlockAlertShown = true
+                showCarLifeBlockAlert = true
+            }
+            if !blocked {
+                showCarLifeBlockAlert = false
+                carLifeBlockAlertShown = false
+            }
+        }
+        .alert("CarLife 正在运行", isPresented: $showCarLifeBlockAlert) {
+            Button("去 CarLife 页") { tab = 1 }
+            Button("知道了", role: .cancel) {}
+        } message: {
+            Text("CarLink 和 CarLife 不能同时连接。请先到 CarLife 页停止 CarLife，再回来连接 CarLink。")
         }
         .onAppear {
             carLifeSession.pipAnchor = pipAnchor

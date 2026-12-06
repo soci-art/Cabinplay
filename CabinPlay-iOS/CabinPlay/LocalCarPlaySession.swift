@@ -59,6 +59,10 @@ final class LocalCarPlaySession: ObservableObject {
     /// 提醒——首次连接最长可能等一分钟，免得用户以为坏了就退出。
     /// 连上、停止、重新发起都会清掉。
     @Published private(set) var callbackWaitLong = false
+    /// 因 CarLife 在跑被互斥守卫挡下时为真：界面据此弹窗提醒用户
+    /// 先去停 CarLife（改法 2，Grace 2026-12-06 定：不自动停、
+    /// 只明确提示）。真正发起（beginStart）或停止时清掉。
+    @Published private(set) var blockedByCarLife = false
     /// 本轮会话是否真正连上过（控制连接建立过）：连上那一刻据此落
     /// 「上次会话连上过」标记，stop() 收尾时再冗余落一次
     /// （见 preRotationPending）。
@@ -463,7 +467,8 @@ final class LocalCarPlaySession: ObservableObject {
         guard !isRunning else { return }
         // 互斥：CarLife 在跑时不再起第二路（同一个本机 CarPlay 会话 + 7001 端口）。
         if OutputCoordinator.carLifeActive, !OutputCoordinator.startingCarLife {
-            phase = .failed("CarLife 正在运行")
+            blockedByCarLife = true
+            phase = .failed("CarLife 正在运行，请先停止它")
             onLog?("本机 CarPlay：CarLife 正在运行，先停止 CarLife 再连 CarLink（两路输出互斥）")
             return
         }
@@ -516,6 +521,7 @@ final class LocalCarPlaySession: ObservableObject {
     /// 身份选定后真正拉起接收端（start 直启与授权续启共用）。
     private func beginStart(address: String, identity loadedIdentity: AccessoryIdentity,
                             wifi: (ssid: String, password: String, source: String, channel: UInt8?)) {
+        blockedByCarLife = false
         let params = startParams ?? (1280, 720, 30)
         let width = params.width, height = params.height, fps = params.fps
         var config = ReceiverConfiguration(
@@ -658,6 +664,7 @@ final class LocalCarPlaySession: ObservableObject {
         phase = .idle
         controlConnected = false
         callbackWaitLong = false
+        blockedByCarLife = false
         boundAddress = nil
         firstDisplayedAt = nil
         previewSets = nil
