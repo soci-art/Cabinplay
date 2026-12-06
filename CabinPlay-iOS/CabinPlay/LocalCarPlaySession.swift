@@ -569,15 +569,19 @@ final class LocalCarPlaySession: ObservableObject {
         // StartSession 的密码非空（空密码卡死就是这么对出来的）。
         let passwordNote = wifi.password.isEmpty ? "无密码（开放网络）" : "密码 \(wifi.password.count) 位"
         onLog?("本机 CarPlay：启动中——本机地址 \(address):7001，画面 \(width)×\(height) @\(fps)，Wi-Fi「\(wifi.ssid)」\(passwordNote)，信道 \(config.wifiChannel)（来源：\(wifi.source)）")
-        // 保活不在这里开：它一开就抢先激活音频会话（SoloAmbient），而
-        // 今天卡 StartSession 的轮次（14:25/14:31/14:56）全都开了保活、
-        // 出画的轮次（13:08/14:20）都没开——时机嫌疑最大。改为首帧送入
-        // 显示层（previewDidDisplayFirstFrame）之后才开启。
-        // 注：CarWithin 原版是在会话启动前就开的（其源码注释称等退到
-        // 后台再开可能抢不到音频会话；保活文件本身与原版逐字一致）。
-        // 本版按真机对账故意改晚做一次对照：若复验仍卡 StartSession，
-        // 说明不是保活时机的事，再按原版口径改回。
+        // 保活时机（2026-12-06 按 Grace 令改回原版口径，做单变量
+        // A/B）：会话启动前就开，等回连期间 App 持有一个激活的播放
+        // 音频会话。此前改晚（首帧送入显示层后才开）是 2026-11-26
+        // 旧网络时序下的相关性判断；现行流程下多位用户在保活未开
+        // 状态等回连全部失败，而同家族两个参考实现（CarWithin 原
+        // 版、CarMode）都是会话前就开——本轮只动这一处时机，验证
+        // 它与系统回连的关系。开启失败只记日志、不拦会话；首帧处
+        // 保留一次兜底重试（早开失败时仍能在出画后补开）。
         keepAlive.onLog = { [weak self] in self?.onLog?("本机 CarPlay：\($0)") }
+        if !keepAliveActive {
+            keepAliveActive = keepAlive.start()
+            onLog?("本机 CarPlay：会话启动前开启后台保活（原版时机：等回连期间先激活音频会话）")
+        }
         receiver.start(configuration: config, identity: loadedIdentity)
         watchStartupAddress(expected: address)
         scheduleNoCallbackHint()
@@ -855,12 +859,12 @@ final class LocalCarPlaySession: ObservableObject {
         firstDisplayedAt = Date()
         phase = .streaming
         onLog?("本机 CarPlay：首帧已送入显示层，画面开始流动")
-        // 会话出画后才开启后台保活（时机定案见 beginStart 的注释）：
-        // 静音音频不再抢在 StartSession 之前激活音频会话。开启失败只
+        // 后台保活已改在会话启动前开启（见 beginStart 的注释）；
+        // 这里只作兜底：早开失败时出画后再补开一次。开启失败只
         // 记日志（keepAlive.start 内部会打），不影响会话本身。
         if !keepAliveActive {
             keepAliveActive = keepAlive.start()
-            onLog?("本机 CarPlay：会话出画后开启后台保活（回桌面/锁屏靠它撑住会话）")
+            onLog?("本机 CarPlay：会话出画后补开后台保活（启动前那次没开成）")
         }
     }
 
