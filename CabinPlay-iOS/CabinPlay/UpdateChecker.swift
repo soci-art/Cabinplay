@@ -52,7 +52,7 @@ final class UpdateChecker: ObservableObject {
     private var downloadTask: Task<Void, Never>?
 
     var currentVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.8"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.9"
     }
 
     var currentBuild: Int {

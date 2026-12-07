@@ -570,7 +570,7 @@ struct CarLifeProtoWriter {
 
 // MARK: - Crypto
 
-/// internal（不带 private）只为让协议自检能测 authenticate 的已知向量。
+/// internal（不带 private）只为让协议自检能测 authResponse 的已知向量。
 final class CarLifeCrypto {
     private var key: Data?
     private(set) var active = false
@@ -616,11 +616,91 @@ final class CarLifeCrypto {
         return result
     }
 
-    /// MD5 over "CARLIFE" + brand + model + sdk + the challenge after its "2.0;" prefix.
-    static func authenticate(brand: String, model: String, sdk: String, challenge: String) throws -> String {
-        try require(challenge.hasPrefix("2.0;") && challenge.count > 4, "unsupported_auth_challenge")
-        let text = "CARLIFE" + brand + model + sdk + challenge.dropFirst(4)
-        return Insecure.MD5.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+    /// Answers a head unit's auth challenge the way Baidu's PrivateKeyManager does
+    /// (behaviour reconstructed from CarLife 8.6.7 by headswap, real-car verified):
+    /// a "2.0;<rnd>" challenge gets the MD5 code over "CARLIFE" + brand + model + sdk
+    /// + <rnd>; a versioned random (contains "_") gets an RSA private-key signature of
+    /// versionVerify(challenge); anything else (e.g. Mobis "1") gets no answer at all —
+    /// Baidu's versionVerify dies on the missing "_" and the response is never sent,
+    /// so nil here means "stay silent", not an error.
+    static func authResponse(brand: String, model: String, sdk: String, challenge: String) -> String? {
+        if challenge.hasPrefix("2.0;") {
+            let random = challenge.dropFirst(4).split(separator: ";", maxSplits: 1).first.map(String.init) ?? ""
+            guard !random.isEmpty else { return nil }
+            let text = "CARLIFE" + brand + model + sdk + random
+            return Insecure.MD5.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+        }
+        guard challenge.contains("_") else { return nil }
+        return rsaSign(versionVerify(challenge))
+    }
+
+    /// Baidu's version check on the random's "_x.y.z" suffix, against the version this
+    /// build declares in its device info ("4.0.0", field 24): a newer requested version
+    /// is downgraded to "_00.00.00"; an older or equal one is signed as announced.
+    /// Non-numeric parts are skipped, as in the original.
+    static func versionVerify(_ str: String, ours: String = "4.0.0") -> String {
+        guard let cut = str.firstIndex(of: "_") else { return str }
+        let suffix = String(str[cut...])
+        let stripped = str.replacingOccurrences(of: suffix, with: "")
+        let theirs = javaSplit(String(suffix.dropFirst()), ".")
+        let mine = javaSplit(ours, ".")
+        guard theirs.count == mine.count else { return stripped + "_00.00.00" }
+        for index in mine.indices {
+            guard let announced = Int(theirs[index]), let declared = Int(mine[index]) else { continue }
+            if announced > declared { return stripped + "_00.00.00" }
+            if announced < declared { return str }
+        }
+        return str
+    }
+
+    /// Java String.split semantics: trailing empty parts are dropped.
+    private static func javaSplit(_ str: String, _ separator: Character) -> [String] {
+        if str.isEmpty { return [""] }
+        var parts = str.split(separator: separator, omittingEmptySubsequences: false).map(String.init)
+        if parts.count == 1 { return parts }
+        while parts.last?.isEmpty == true { parts.removeLast() }
+        return parts
+    }
+
+    /// The private key Baidu ships in PrivateKeyManager (PKCS#8; copy extracted in
+    /// headswap's Handshake.kt). Its public half is what head units verify against.
+    private static let authPrivateKeyBase64 =
+        "MIICdwIBADANBgkqhkiG9w0BAQEFAASCAmEwggJdAgEAAoGBALzoBR3Io5wxQH+IMy0ekUE50s9ZOEPOI/y3bSwXSZEqU0EgDGVRnFBYhr8MSEkv2THTn5HKsUM3gHd3rpQhRG2JrcaFY+iIEJs2iueXvfKd8UqTUFQOZrc7xCz1npg4KResY4VAEN+W19ez/DsKiCS5LaxmwE844xWibTgjspY9AgMBAAECgYA7C/cVcTKaztZPRr5gWw6iKbXYNBYfM58SDi+kuX64TleJor/dJ55JivJLY0ZxAfDM304gXw/7Z6zTKui5ypA9duYu1Pohk/e5UUMFr0+cEyWzTjCJp/XaA/gEhH8g311qeWcALSo6q55vYtTJpc/OUn98nlsrOMv4XLgaBI2fwQJBAPBw7TkR4Xuvue2tfxh2Fn2x2ONJSRjckS7EipfdLSsgZCbwdQ2XL/k6VX0lMfQaLQQ6YCF/vrALlgkXFBuzFpECQQDJIWJGcoM95ms546hHBzu7DONmEpEh9b9nMEqRmOkzkitxvGApv1VjvZaX6gMrSANADmoz4lSTGXFea4nviJLtAkEA29v3H4NZMveJxWsrV5vLjx5MG/FMdP5jh2dS7/DgN5pD2lNwRYAk7vnHaErVtccluMMEWj1siZ/ejutaiMWm8QJBAIMM+4nHZ3hXwJoRmj3dmq/AMBL8GhC0nShRMOU5awmtPh13jnjlMHAywgLt+W6kF2oPemegG1dVhqbtDw1CQekCQH3xugE28LS6e29233PUBdipwoyRcbDeth70WDS3l4bl7XlWbTXOWF/D28ZZ49NSr1dRhAQwM8VVC/gHdvNpcqA=="
+
+    /// RSA/ECB/PKCS1Padding ENCRYPT_MODE with that private key (a raw PKCS#1 v1.5
+    /// private-key encryption), Base64-encoded, as PrivateKeyManager produces it.
+    static func rsaSign(_ text: String) -> String? {
+        guard let der = Data(base64Encoded: authPrivateKeyBase64) else { return nil }
+        let attributes: [CFString: Any] = [kSecAttrKeyType: kSecAttrKeyTypeRSA, kSecAttrKeyClass: kSecAttrKeyClassPrivate]
+        let privateKey = SecKeyCreateWithData(der as CFData, attributes as CFDictionary, nil)
+            ?? rsaPrivateKey(fromPKCS8: der).flatMap { SecKeyCreateWithData($0 as CFData, attributes as CFDictionary, nil) }
+        guard let privateKey,
+              let signed = SecKeyCreateEncryptedData(privateKey, .rsaEncryptionPKCS1, Data(text.utf8) as CFData, nil) as Data?
+        else { return nil }
+        return signed.base64EncodedString()
+    }
+
+    /// PKCS#8 PrivateKeyInfo → the PKCS#1 RSAPrivateKey inside its OCTET STRING,
+    /// for key stores that only accept the bare PKCS#1 form.
+    private static func rsaPrivateKey(fromPKCS8 der: Data) -> Data? {
+        let bytes = [UInt8](der)
+        func tlv(_ at: Int) -> (tag: UInt8, start: Int, end: Int)? {
+            guard at + 1 < bytes.count else { return nil }
+            var length = Int(bytes[at + 1]), start = at + 2
+            if length & 0x80 != 0 {
+                let count = length & 0x7f
+                guard count > 0, count <= 4, start + count <= bytes.count else { return nil }
+                length = bytes[start..<(start + count)].reduce(0) { $0 << 8 | Int($1) }
+                start += count
+            }
+            guard start + length <= bytes.count else { return nil }
+            return (bytes[at], start, start + length)
+        }
+        guard let outer = tlv(0), outer.tag == 0x30,
+              let version = tlv(outer.start), version.tag == 0x02,
+              let algorithm = tlv(version.end), algorithm.tag == 0x30,
+              let octets = tlv(algorithm.end), octets.tag == 0x04, octets.end <= bytes.count else { return nil }
+        return Data(bytes[octets.start..<octets.end])
     }
 
     /// SubjectPublicKeyInfo → PKCS#1 RSAPublicKey (the BIT STRING contents), as SecKey expects.
@@ -652,7 +732,12 @@ final class CarLifeCrypto {
 private final class Session {
     /// 3.x receivers (protocol 1) neither challenge nor accept parameter sets on every keyframe.
     private enum Profile { case legacy, current
-        init?(major: Int64) { switch major { case 1: self = .legacy; case 3, 4: self = .current; default: return nil } }
+        /// Every announced major is accepted: head units built on the official vehicle
+        /// library announce 2 (Honda Vezel 2024, real-car verified via headswap) and
+        /// CarProjection answers MATCH without parsing the version at all. Protocol 1 is
+        /// the only generation with the legacy handshake and parameter-set policy;
+        /// everything newer takes the current profile.
+        init(major: Int64) { self = major == 1 ? .legacy : .current }
     }
     // Device information the auth hash is computed over; kept equal to the CarLife 协议.
     private static let brand = "CabinPlay", model = "Relay", sdk = "1"
@@ -664,6 +749,7 @@ private final class Session {
     private let crypto = CarLifeCrypto()
     private var profile: Profile?
     private var deviceSent = false, authAnswered = false, authAccepted = false
+    private var deviceSentAt: DispatchTime?
     private var streaming = false
     private var encryptionRequested = false
     private let width: Int, height: Int, maxFPS: Int
@@ -710,14 +796,19 @@ private final class Session {
         func proto() throws -> CarLifeProto { try CarLifeProto(parsing: message.payload) }
         switch message.id {
         case 98305:
-            try require(profile == nil, "unexpected_phase")
+            // Some head units announce their version twice (Honda Vezel 2024, real-car
+            // verified via headswap); Baidu ignores the repeat and sends no second MATCH.
+            if profile != nil {
+                log?(CWL("车机重复发送协议版本，已忽略"))
+                break
+            }
             let payload = try proto()
-            guard let major = payload.number(1), let selected = Profile(major: major) else {
-                log?(CWL("车机协议版本不受支持（{1}）", [String(describing: payload.number(1).map(String.init) ?? CWL("无"))]))
+            guard let major = payload.number(1) else {
                 throw CarLifeError.protocolViolation("version_mismatch")
             }
+            let selected = Profile(major: major)
             profile = selected
-            log?(CWL("协议版本 {1}.{2}，{3}", [String(describing: major), String(describing: payload.number(2) ?? 0), String(describing: selected == .legacy ? CWL("3.x 车机") : CWL("4.x 车机"))]))
+            log?(CWL("协议版本 {1}.{2}，{3}", [String(describing: major), String(describing: payload.number(2) ?? 0), String(describing: selected == .legacy ? CWL("3.x 车机") : major == 2 ? CWL("2.x 车机") : CWL("4.x 车机"))]))
             send(1, 65538, CarLifeProtoWriter().number(1, 1).number(2, major).data)
             onState?(CWL("CarLife：车机 {1} 已连接，正在认证", [String(describing: peer)]))
         case 98343, 98307:
@@ -725,9 +816,14 @@ private final class Session {
         case 98376:
             try require(deviceSent, "unexpected_phase")
             guard let challenge = try proto().text(1) else { throw CarLifeError.protocolViolation("malformed_protobuf") }
-            let answer = try CarLifeCrypto.authenticate(brand: Self.brand, model: Self.model, sdk: Self.sdk, challenge: challenge)
-            send(1, 65609, CarLifeProtoWriter().text(1, answer).data)
-            authAnswered = true
+            // Some challenges are answered by staying silent, exactly as Baidu does
+            // (see authResponse); that is a normal path, and the session must survive it.
+            if let answer = CarLifeCrypto.authResponse(brand: Self.brand, model: Self.model, sdk: Self.sdk, challenge: challenge) {
+                send(1, 65609, CarLifeProtoWriter().text(1, answer).data)
+                authAnswered = true
+            } else {
+                log?(CWL("车机鉴权挑战按百度原版行为不作答（{1}）", [String(describing: challenge.prefix(24))]))
+            }
         case 98378:
             try require(authAnswered, "unexpected_phase")
             try require(try proto().number(1) == 1, "auth_rejected")
@@ -735,6 +831,12 @@ private final class Session {
             send(1, 65611, CarLifeProtoWriter().number(1, 1).data)
         case 98380:
             try require(authAccepted, "unexpected_phase")
+            // A late challenge after an unasked result is answered as usual, so this
+            // acknowledgement can legitimately arrive twice (Kotlin original).
+            if authenticated {
+                log?(CWL("车机重复确认认证，已忽略"))
+                break
+            }
             established(reason: CWL("认证通过"))
             let flags: [(String, Int64)] = [("AAC_SUPPORT", 0), ("CONTENT_ENCRYPTION", 0), ("CONNECT_TYPE", 5)]
             var writer = CarLifeProtoWriter().number(1, Int64(flags.count))
@@ -760,6 +862,10 @@ private final class Session {
         case 98311:
             // A receiver that does not challenge establishes the session at video negotiation.
             if !authenticated, profile == .legacy { established(reason: CWL("车机无需认证")) }
+            // A current receiver that skips its 98380 acknowledgement after the auth
+            // result (its own flow's, or the unasked fallback's) establishes the same
+            // way: by opening video negotiation it has accepted the session.
+            if !authenticated, authAccepted { established(reason: CWL("车机跳过认证确认，直接协商画面")) }
             try require(authenticated, "unexpected_phase")
             let payload = try proto()
             guard let rawWidth = payload.number(1), let rawHeight = payload.number(2),
@@ -807,6 +913,7 @@ private final class Session {
         send(1, 65540, CarLifeProtoWriter().text(1, "Android").text(4, Self.brand).text(14, Self.model)
             .text(20, Self.sdk).text(24, "4.0.0").data)
         deviceSent = true
+        deviceSentAt = .now()
     }
 
     // MARK: Video
@@ -862,6 +969,19 @@ private final class Session {
         guard active, profile != nil else { return }
         let now = DispatchTime.now().uptimeNanoseconds
         if now - lastSent.uptimeNanoseconds > 1_000_000_000 { send(channels[2] != nil ? 2 : 1, 131074) }
+        // Unsolicited auth result, ported from the Kotlin original (its
+        // UNSOLICITED_AUTH_RESULT_AFTER_NS, added 2026-12-02, citing Baidu's
+        // integration guide §17.2): newer receivers (CarLife 4.3) send no challenge
+        // and wait for the sender's result, while older ones challenge immediately
+        // after device info — so the result goes out unasked only after this wait.
+        // Setting authAccepted first keeps it to a single send; the receiver then
+        // confirms via 98380, or establishes at video negotiation (see 98311).
+        if let sentAt = deviceSentAt, profile == .current, !authenticated, !authAnswered, !authAccepted,
+           now - sentAt.uptimeNanoseconds >= 3_000_000_000 {
+            authAccepted = true
+            log?(CWL("车机未发鉴权挑战，3 秒已到，先发认证结果（无挑战兜底）"))
+            send(1, 65611, CarLifeProtoWriter().number(1, 1).data)
+        }
         // Some head units only recover from decoder resets at a keyframe; keep them regular.
         if streaming, now - lastKeyframeRequest.uptimeNanoseconds >= 1_500_000_000 { requestKeyframe(nil) }
     }
@@ -956,18 +1076,25 @@ private final class Session {
         touches.removeAll(); onTouches?([])
     }
 
-    /// Android key codes are the only mapping this transport supplies; unknown keys stay local.
+    /// Hard keys arrive in CarLife's own enumeration, not Android key codes (Baidu's
+    /// V2.0 vehicle SDK ServiceTypes table, mirrored by Carbox's keycode_map.h and
+    /// headswap's real-car-verified table): 1 HOME, 14 BACK, 15 SEEK_SUB, 16 SEEK_ADD,
+    /// 20 OK, 33 VR_START. Reading them as Android codes put OK on the knob and mute
+    /// on "up". Codes only Android-based units send (media 79–88, 126/127, voice
+    /// 219/231; the CarLife+ generation's media subset, per carone) are kept alongside.
+    /// Volume (17/18) and mute (19) have no CarPlay control and stay local to the unit.
     private static func control(forKey code: Int64) -> CarPlayControl? {
         switch code {
-        case 3: .home
-        case 4: .back
-        case 19, 21: .knobPrevious
-        case 20, 22: .knobNext
-        case 23, 66: .select
-        case 79, 85, 86, 126, 127: .playPause
-        case 87: .next
-        case 88: .previous
-        case 219, 231: .siri
+        case 1, 30: .home                    // HOME / MAIN
+        case 14: .back                       // BACK
+        case 20, 66: .select                 // OK / Android Enter
+        case 7, 21, 23: .knobPrevious        // SELECTOR_PREVIOUS / MOVE_LEFT / MOVE_UP
+        case 6, 22, 24: .knobNext            // SELECTOR_NEXT / MOVE_RIGHT / MOVE_DOWN
+        case 15, 88: .previous               // SEEK_SUB / Android media previous
+        case 16, 87: .next                   // SEEK_ADD / Android media next
+        case 31, 32, 79, 85, 86, 126, 127: .playPause  // MEDIA_START / MEDIA_STOP / Android media keys
+        case 33, 219, 231: .siri             // VR_START / Android voice keys
+        case 2, 3, 4: .hookSwitch            // PHONE_CALL / PHONE_END / PHONE_END_MUTE
         default: nil
         }
     }

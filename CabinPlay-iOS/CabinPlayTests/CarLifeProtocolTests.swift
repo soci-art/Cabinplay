@@ -56,25 +56,51 @@ final class CarLifeProtocolTests: XCTestCase {
         XCTAssertEqual(buffer.count, 12)
     }
 
-    func testAuthenticateMatchesKnownVector() throws {
-        // 期望值按代码自己的拼法离线算出，不是编的：authenticate 的
-        // 输入是 "CARLIFE" + brand + model + sdk + challenge 去掉
-        // "2.0;" 前缀的部分。brand/model/sdk 用会话里写死的那组
-        // （CabinPlay/Relay/1），challenge 取 "2.0;0123456789abcdef"，
-        // 拼起来是 "CARLIFECabinPlayRelay10123456789abcdef"，其标准
-        // MD5 为 6b09b13dab2ed86a57d1f7b8057ab6ef（与 CryptoKit 的
-        // Insecure.MD5 同算法，已用独立工具核对）。
-        let digest = try CarLifeCrypto.authenticate(
+    func testAuthResponseMatchesMD5Vector() {
+        // 期望值按代码自己的拼法离线算出，不是编的："2.0;" 支的输入是
+        // "CARLIFE" + brand + model + sdk + challenge 去掉 "2.0;" 前缀的部分。
+        // brand/model/sdk 用会话里写死的那组（CabinPlay/Relay/1），challenge
+        // 取 "2.0;0123456789abcdef"，拼起来是
+        // "CARLIFECabinPlayRelay10123456789abcdef"，其标准 MD5 为
+        // 6b09b13dab2ed86a57d1f7b8057ab6ef（与 CryptoKit 的 Insecure.MD5
+        // 同算法，已用独立工具核对）。
+        let digest = CarLifeCrypto.authResponse(
             brand: "CabinPlay", model: "Relay", sdk: "1", challenge: "2.0;0123456789abcdef")
         XCTAssertEqual(digest, "6b09b13dab2ed86a57d1f7b8057ab6ef")
     }
 
-    func testAuthenticateRejectsForeignChallenge() throws {
-        // 不是 "2.0;" 开头的挑战串不受支持，必须抛错而不是照拼。
-        XCTAssertThrowsError(try CarLifeCrypto.authenticate(
-            brand: "CabinPlay", model: "Relay", sdk: "1", challenge: "1.0;0123456789abcdef")) { error in
-            XCTAssertEqual((error as? CarLifeError)?.errorDescription, "unsupported_auth_challenge")
-        }
+    func testAuthResponseSignsVersionedChallenge() {
+        // RSA 支：带 "_" 的挑战经 versionVerify 处理后，用百度 PrivateKeyManager
+        // 的私钥做 PKCS#1 v1.5 私钥加密（确定性运算，无随机数）。期望值离线
+        // 用同一把钥匙独立算出（纯整数运算核对过模数 1024 位、e=65537）。
+        // "a1b2c3_2.1.0"：对方版本 2.1.0 低于本机声明的 4.0.0，原样签。
+        XCTAssertEqual(
+            CarLifeCrypto.authResponse(brand: "CabinPlay", model: "Relay", sdk: "1", challenge: "a1b2c3_2.1.0"),
+            "ZMj0WRN+Zmhlfqr9bUJa9hKUlV2yhu7XYtYOWGFskVy1F8zNTaj3s55leYTT0QAg95GC3biCqr2X12cksnZDb2xMDzQnfq+ghyQYbWPFd6Xn60icfVVOcQykzib+9IFnvn2WHRxrYeBe5OJjC9OT3nvUxKvZl7ac5jN7XAbQWb8=")
+        // "xyz_9.9.9"：对方版本更高，versionVerify 先降成 "xyz_00.00.00" 再签。
+        XCTAssertEqual(
+            CarLifeCrypto.authResponse(brand: "CabinPlay", model: "Relay", sdk: "1", challenge: "xyz_9.9.9"),
+            "SdcNJZ2MLXjZTemyWpbaBgIVrGojZtENrm8UKkFNDjscqZrzv8t3HKPB+Kh2Wq0MyNHoAZkYl+cqAC4QeOYaoryWTi93qbDQQ//WK/wb1w3kYNr1hpOxHN0EliX9I5mvJC0C3/lGqaa0fMBvMeCFxFvA1nTOuYhGsWaISDCZS98=")
+    }
+
+    func testAuthResponseStaysSilentOnUnversionedChallenge() {
+        // 既不是 "2.0;" 开头、又不带 "_" 的挑战（如 Mobis 的 "1"）：百度原版的
+        // versionVerify 在缺 "_" 时直接出错、响应根本发不出来——照原版沉默，
+        // 返回 nil 而不是抛错。会话层收到 nil 不作答、会话不关。
+        XCTAssertNil(CarLifeCrypto.authResponse(
+            brand: "CabinPlay", model: "Relay", sdk: "1", challenge: "1"))
+        XCTAssertNil(CarLifeCrypto.authResponse(
+            brand: "CabinPlay", model: "Relay", sdk: "1", challenge: "1.0;0123456789abcdef"))
+    }
+
+    func testVersionVerify() {
+        // 对方版本更低或相等：原样；更高或位数对不上：后缀降成 "_00.00.00"；
+        // 没有 "_"：原样返回（调用方在这种情况下根本不会走到签名支）。
+        XCTAssertEqual(CarLifeCrypto.versionVerify("abc_2.1.0"), "abc_2.1.0")
+        XCTAssertEqual(CarLifeCrypto.versionVerify("abc_4.0.0"), "abc_4.0.0")
+        XCTAssertEqual(CarLifeCrypto.versionVerify("abc_9.9.9"), "abc_00.00.00")
+        XCTAssertEqual(CarLifeCrypto.versionVerify("abc_1.2"), "abc_00.00.00")
+        XCTAssertEqual(CarLifeCrypto.versionVerify("abc"), "abc")
     }
 
     func testProtoRoundTrip() throws {
