@@ -669,13 +669,25 @@ final class CarLifeCrypto {
 
     /// RSA/ECB/PKCS1Padding ENCRYPT_MODE with that private key (a raw PKCS#1 v1.5
     /// private-key encryption), Base64-encoded, as PrivateKeyManager produces it.
+    /// SecKeyCreateEncryptedData refuses to encrypt with a private key ("algorithm
+    /// not supported by the key", -50 — build #78's failing test), so the PKCS#1
+    /// v1.5 block-type-1 block is built by hand and run through the raw signature
+    /// operation instead: the same exponentiation Java performs, byte for byte.
     static func rsaSign(_ text: String) -> String? {
         guard let der = Data(base64Encoded: authPrivateKeyBase64) else { return nil }
         let attributes: [CFString: Any] = [kSecAttrKeyType: kSecAttrKeyTypeRSA, kSecAttrKeyClass: kSecAttrKeyClassPrivate]
         let privateKey = SecKeyCreateWithData(der as CFData, attributes as CFDictionary, nil)
             ?? rsaPrivateKey(fromPKCS8: der).flatMap { SecKeyCreateWithData($0 as CFData, attributes as CFDictionary, nil) }
-        guard let privateKey,
-              let signed = SecKeyCreateEncryptedData(privateKey, .rsaEncryptionPKCS1, Data(text.utf8) as CFData, nil) as Data?
+        guard let privateKey else { return nil }
+        let blockSize = SecKeyGetBlockSize(privateKey)
+        let plain = Data(text.utf8)
+        guard plain.count <= blockSize - 11 else { return nil }
+        var block = Data([0x00, 0x01])
+        block.append(Data(repeating: 0xff, count: blockSize - plain.count - 3))
+        block.append(UInt8(0x00))
+        block.append(plain)
+        var error: Unmanaged<CFError>?
+        guard let signed = SecKeyCreateSignature(privateKey, .rsaSignatureRaw, block as CFData, &error)
         else { return nil }
         return signed.base64EncodedString()
     }
