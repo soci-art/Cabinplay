@@ -689,7 +689,7 @@ final class CarLifeCrypto {
         var error: Unmanaged<CFError>?
         guard let signed = SecKeyCreateSignature(privateKey, .rsaSignatureRaw, block as CFData, &error)
         else { return nil }
-        return signed.base64EncodedString()
+        return (signed as Data).base64EncodedString()
     }
 
     /// PKCS#8 PrivateKeyInfo → the PKCS#1 RSAPrivateKey inside its OCTET STRING,
