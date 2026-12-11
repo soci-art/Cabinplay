@@ -36,11 +36,9 @@ struct SettingsView: View {
     @State private var identityAlert: IdentityAlert?
     @State private var currentIdentityName = ReceiverConfiguration.accessoryName()
     @State private var newIdentityName = ""
-    /// 后台保持三条腿的开关（0.1.9 构建 3）：静音音频默认开，
-    /// 定位与实时活动默认关；键与 KeepAliveOptions 是同一套。
-    @AppStorage("cabinplay.keepAlive.audio") private var keepAliveAudio = true
-    @AppStorage("cabinplay.keepAlive.location") private var keepAliveLocation = false
-    @AppStorage("cabinplay.keepAlive.liveActivity") private var keepAliveLiveActivity = false
+    /// 后台保活方式（0.2.0 构建 1：单选切换，一次只用一种；键与
+    /// KeepAliveOptions 是同一个。0.1.9 构建 3 是三个开关并列）。
+    @AppStorage("cabinplay.keepAlive.method") private var keepAliveMethod = KeepAliveMethod.silentAudio.rawValue
     /// 权限提示弹窗：定位被拒 / 只给了使用期间 / 系统没开实时活动。
     @State private var keepAliveAlert: KeepAliveAlert?
 
@@ -80,7 +78,7 @@ struct SettingsView: View {
             VStack(spacing: 16) {
                 section(title: "关于") { aboutCard }
                 section(title: "连接") { identityCard }
-                section(title: "后台保持") { keepAliveCard }
+                section(title: "后台保活") { keepAliveCard }
             }
             .padding()
         }
@@ -111,19 +109,19 @@ struct SettingsView: View {
             case .locationDenied:
                 return Alert(
                     title: Text("定位被拒绝了"),
-                    message: Text("后台定位保持需要「始终」定位权限。现在是拒绝状态：去系统设置 → CabinPlay → 位置，选「始终」，再回来打开开关。"),
+                    message: Text("后台定位保活需要「始终」定位权限。现在是拒绝状态：去系统设置 → CabinPlay → 位置，选「始终」，再回来选后台定位。"),
                     primaryButton: .default(Text("去设置")) { openSystemSettings() },
                     secondaryButton: .cancel(Text("取消")))
             case .locationNeedsAlways:
                 return Alert(
                     title: Text("还要再选「始终」"),
-                    message: Text("现在只允许「使用期间」定位，后台保持要「始终」才行：去系统设置 → CabinPlay → 位置，选「始终」。开关先留着开，选好就自动生效。"),
+                    message: Text("现在只允许「使用期间」定位，后台保活要「始终」才行：去系统设置 → CabinPlay → 位置，选「始终」。方式先留着，选好就自动生效。"),
                     primaryButton: .default(Text("去设置")) { openSystemSettings() },
                     secondaryButton: .cancel(Text("好")))
             case .liveActivitiesDisabled:
                 return Alert(
                     title: Text("系统没开实时活动"),
-                    message: Text("去系统设置 → CabinPlay → 实时活动，打开后切后台时锁屏和灵动岛才会显示连接状态。开关先留着开，打开就自动生效。"),
+                    message: Text("去系统设置 → CabinPlay → 实时活动，打开后切后台时锁屏和灵动岛才会显示连接状态。方式先留着，打开就自动生效。"),
                     primaryButton: .default(Text("去设置")) { openSystemSettings() },
                     secondaryButton: .cancel(Text("好")))
             }
@@ -319,52 +317,80 @@ struct SettingsView: View {
         identityAlert = .done
     }
 
-    // MARK: 后台保持（0.1.9 构建 3：StikDebug 三种方式全搬过来，
-    // 三个开关并列在设置页；静音音频默认开、定位与实时活动默认关）
+    // MARK: 后台保活（0.2.0 构建 1：单选切换方式，一次只用一种，
+    // 照 StikDebug 的 KeepAliveMethod 枚举；0.1.9 构建 3 是三个
+    // 开关并列、可以同时开，Grace 2026-12-11 纠正为单选）
     //
-    // 权限在点开开关的当下就申请，不拖到连车的时候：定位开关一点
-    // 开就调「始终」定位授权（被拒 → 开关拨回去并弹提示；只给了
-    // 「使用期间」→ 开关留着开，提示去系统设置改「始终」）；实时
-    // 活动开关一点开先查系统级总开关，没开就提示去系统设置里开。
-    // 静音音频不需要权限。拨动即时生效：会话在跑时腿当场起停，
-    // 见 LocalCarPlaySession 的 applyKeepAliveOptions。
+    // 权限在切换方式的当下就申请，不拖到连车的时候：切到后台定位
+    // 就调「始终」定位授权（被拒 → 方式切回静音音频并弹提示；只给了
+    // 「使用期间」→ 方式留着，提示去系统设置改「始终」）；切到实时
+    // 活动先查系统级总开关，没开就提示去系统设置里开。静音音频不
+    // 需要权限。切换即时生效：会话在跑时腿当场起停，见
+    // LocalCarPlaySession 的 applyKeepAliveOptions。卡里不写下面
+    // 那段小字说明（Grace 2026-12-11 16:27），只留三行选项。
 
     private var keepAliveCard: some View {
         card {
-            row {
-                Toggle("静音音频", isOn: $keepAliveAudio)
-            }
+            keepAliveRow(method: .silentAudio, title: "静音音频",
+                         subtitle: "循环放无声音频，保住后台连接")
             Divider()
-            row {
-                Toggle("后台定位", isOn: $keepAliveLocation)
-                    .onChange(of: keepAliveLocation) { _, on in
-                        if on { BackgroundLocationKeepAlive.shared.requestAuthorization() }
-                    }
-            }
+            keepAliveRow(method: .backgroundLocation, title: "后台定位",
+                         subtitle: "开着定位撑住后台，要「始终」定位权限")
             Divider()
-            row {
-                Toggle("实时活动", isOn: $keepAliveLiveActivity)
-                    .onChange(of: keepAliveLiveActivity) { _, on in
-                        if on, !ActivityAuthorizationInfo().areActivitiesEnabled {
-                            keepAliveAlert = .liveActivitiesDisabled
-                        }
-                    }
-            }
-            Divider()
-            row {
-                Text("切到别的 App 或锁屏后，靠这三条腿保住和车机的连接。静音音频一直在跑（默认开）；定位要「始终」权限，只在后台保持连接时用，不记录位置、不上传；实时活动在锁屏和灵动岛上显示连接状态。")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
+            keepAliveRow(method: .liveActivities, title: "实时活动",
+                         subtitle: "锁屏和灵动岛上显示连接状态")
         }
         .onReceive(NotificationCenter.default.publisher(
             for: BackgroundLocationKeepAlive.authorizationDeniedNotification)) { _ in
-                keepAliveLocation = false
+                keepAliveMethod = KeepAliveMethod.silentAudio.rawValue
                 keepAliveAlert = .locationDenied
         }
         .onReceive(NotificationCenter.default.publisher(
             for: BackgroundLocationKeepAlive.authorizationWhenInUseNotification)) { _ in
                 keepAliveAlert = .locationNeedsAlways
+        }
+    }
+
+    /// 单选行：整行可点（点按区是整框，不只文字），选中的一行右边
+    /// 打落日橙对勾。点一行就切到那一种方式，立即生效。
+    private func keepAliveRow(method: KeepAliveMethod,
+                              title: String, subtitle: String) -> some View {
+        row {
+            Button {
+                selectKeepAliveMethod(method)
+            } label: {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(title)
+                        Text(subtitle)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if keepAliveMethod == method.rawValue {
+                        Image(systemName: "checkmark")
+                            .fontWeight(.semibold)
+                            .foregroundStyle(Color.sunsetAccent)
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            .contentShape(Rectangle())
+        }
+    }
+
+    private func selectKeepAliveMethod(_ method: KeepAliveMethod) {
+        guard keepAliveMethod != method.rawValue else { return }
+        keepAliveMethod = method.rawValue
+        switch method {
+        case .backgroundLocation:
+            BackgroundLocationKeepAlive.shared.requestAuthorization()
+        case .liveActivities:
+            if !ActivityAuthorizationInfo().areActivitiesEnabled {
+                keepAliveAlert = .liveActivitiesDisabled
+            }
+        case .silentAudio:
+            break
         }
     }
 

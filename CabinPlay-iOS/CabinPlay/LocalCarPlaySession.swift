@@ -110,8 +110,8 @@ final class LocalCarPlaySession: ObservableObject {
     /// 实时活动腿（0.1.9 构建 3）：每路会话各持一个，CarLink 与
     /// CarLife 互斥、同一时间最多一路在跑。
     private let liveActivity = KeepAliveLiveActivity()
-    /// 设置页拨动开关时即时生效：UserDefaults 一变就按当前开关重算
-    /// 各条腿（只在会话跑着时动；没跑时下次 beginStart 现读开关）。
+    /// 设置页切换保活方式时即时生效：UserDefaults 一变就按当前方式重算
+    /// 各条腿（只在会话跑着时动；没跑时下次 beginStart 现读方式）。
     private var defaultsObserver: NSObjectProtocol?
 
     init() {
@@ -602,7 +602,7 @@ final class LocalCarPlaySession: ObservableObject {
         // 它与系统回连的关系。开启失败只记日志、不拦会话；首帧处
         // 保留一次兜底重试（早开失败时仍能在出画后补开）。
         keepAlive.onLog = { [weak self] in self?.onLog?("本机 CarPlay：\($0)") }
-        if KeepAliveOptions.shared.audioEnabled, !keepAliveActive {
+        if effectiveKeepAliveMethod().runsAudio, !keepAliveActive {
             keepAliveActive = keepAlive.start()
             onLog?("本机 CarPlay：会话启动前开启后台保活（原版时机：等回连期间先激活音频会话）")
         }
@@ -612,38 +612,54 @@ final class LocalCarPlaySession: ObservableObject {
         scheduleNoCallbackHint()
     }
 
-    /// 后台定位与实时活动两条腿与静音音频同起同停（0.1.9 构建 3）：
-    /// 各自的开关在设置页「后台保持」里，定位与实时活动默认都关。
+    /// 单选方式下会话实际用的方式：选了后台定位、但系统定位已被拒
+    /// 或受限时，回落到静音音频（设置页不在前台时收不到被拒通知，
+    /// 会话自己也要兜底；未决定/只给了使用期间时不回落，等用户选）。
+    private func effectiveKeepAliveMethod() -> KeepAliveMethod {
+        let method = KeepAliveOptions.shared.method
+        guard method == .backgroundLocation else { return method }
+        switch BackgroundLocationKeepAlive.shared.authorizationStatus {
+        case .denied, .restricted:
+            return .silentAudio
+        default:
+            return method
+        }
+    }
+
+    /// 各条腿按当前方式起停（0.2.0 构建 1：单选，一次只用一种；
+    /// 选实时活动时静音音频仍一起跑，照 StikDebug 的做法）。
     private func startKeepAliveLegs() {
         locationKeepAlive.onLog = { [weak self] in self?.onLog?("本机 CarPlay：\($0)") }
         liveActivity.onLog = { [weak self] in self?.onLog?("本机 CarPlay：\($0)") }
-        liveActivity.setSessionActive(true)
-        if KeepAliveOptions.shared.locationEnabled, !locationLegHeld {
+        let method = effectiveKeepAliveMethod()
+        liveActivity.setSessionActive(method.runsLiveActivity)
+        if method.runsLocation, !locationLegHeld {
             locationLegHeld = true
             _ = locationKeepAlive.start()
         }
     }
 
-    /// 设置页拨动开关时即时生效：会话在跑就当场起停对应的腿，不等
+    /// 设置页切换方式时即时生效：会话在跑就当场起停对应的腿，不等
     /// 下次连接。定位腿按持有计数幂等（开着只持有一次、关掉只释放
-    /// 一次）；实时活动只在切后台时呈现，开关本身由呈现时现读，
-    /// 这里不用动。
+    /// 一次）；实时活动切走时当场收掉卡片（setSessionActive(false)
+    /// 会 end 掉正在显示的活动），切回来后下次切后台再呈现。
     private func applyKeepAliveOptions() {
         guard isRunning else { return }
-        let options = KeepAliveOptions.shared
-        if options.audioEnabled, !keepAliveActive {
+        let method = effectiveKeepAliveMethod()
+        if method.runsAudio, !keepAliveActive {
             keepAliveActive = keepAlive.start()
-        } else if !options.audioEnabled, keepAliveActive {
+        } else if !method.runsAudio, keepAliveActive {
             keepAlive.stop()
             keepAliveActive = false
         }
-        if options.locationEnabled, !locationLegHeld {
+        if method.runsLocation, !locationLegHeld {
             locationLegHeld = true
             _ = locationKeepAlive.start()
-        } else if !options.locationEnabled, locationLegHeld {
+        } else if !method.runsLocation, locationLegHeld {
             locationKeepAlive.stop()
             locationLegHeld = false
         }
+        liveActivity.setSessionActive(method.runsLiveActivity)
     }
 
     /// 可信度链一个可用 Wi-Fi 名都没选出来时的分流处理：
@@ -933,7 +949,7 @@ final class LocalCarPlaySession: ObservableObject {
         // 后台保活已改在会话启动前开启（见 beginStart 的注释）；
         // 这里只作兜底：早开失败时出画后再补开一次。开启失败只
         // 记日志（keepAlive.start 内部会打），不影响会话本身。
-        if KeepAliveOptions.shared.audioEnabled, !keepAliveActive {
+        if effectiveKeepAliveMethod().runsAudio, !keepAliveActive {
             keepAliveActive = keepAlive.start()
             onLog?("本机 CarPlay：会话出画后补开后台保活（启动前那次没开成）")
         }

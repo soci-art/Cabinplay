@@ -60,7 +60,7 @@ final class KeepAliveLiveActivity {
 
     private func present() {
         guard sessionActive, activity == nil,
-              KeepAliveOptions.shared.liveActivityEnabled else { return }
+              KeepAliveOptions.shared.method.runsLiveActivity else { return }
         guard ActivityAuthorizationInfo().areActivitiesEnabled else {
             onLog?(CWL("实时活动未开启：系统里没开实时活动，去设置里打开"))
             return
