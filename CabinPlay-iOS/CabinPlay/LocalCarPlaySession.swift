@@ -627,7 +627,7 @@ final class LocalCarPlaySession: ObservableObject {
     }
 
     /// 各条腿按当前方式起停（0.2.0 构建 1：单选，一次只用一种；
-    /// 选实时活动时静音音频仍一起跑，照 StikDebug 的做法）。
+    /// 选实时活动时静音音频仍一起跑）。
     private func startKeepAliveLegs() {
         locationKeepAlive.onLog = { [weak self] in self?.onLog?("本机 CarPlay：\($0)") }
         liveActivity.onLog = { [weak self] in self?.onLog?("本机 CarPlay：\($0)") }

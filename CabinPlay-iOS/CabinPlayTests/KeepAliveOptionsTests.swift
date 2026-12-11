@@ -44,7 +44,7 @@ final class KeepAliveOptionsTests: XCTestCase {
     }
 
     /// 每种方式跑哪几条腿：一次只用一种；选实时活动时静音音频
-    /// 仍一起跑（照 StikDebug 的做法），不是纯替代。
+    /// 仍一起跑，不是纯替代。
     func testLegPlan() {
         XCTAssertTrue(KeepAliveMethod.silentAudio.runsAudio)
         XCTAssertFalse(KeepAliveMethod.silentAudio.runsLocation)

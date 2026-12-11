@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: 2026 CabinPlay.org
 // SPDX-License-Identifier: AGPL-3.0-only
 //
-// 后台保活方式（0.2.0 构建 1：单选切换，照 StikDebug 的
-// KeepAliveMethod 枚举，一次只用一种。0.1.9 构建 3 是三个开关并列、
-// 可以同时开，Grace 2026-12-11 纠正为单选）。
+// 后台保活方式（0.2.0 构建 1：单选切换，一次只用一种。0.1.9
+// 构建 3 是三个开关并列、可以同时开，Grace 2026-12-11 纠正为单选）。
 //
 // 只存一个键 cabinplay.keepAlive.method，默认静音音频（＝0.1.9
 // 构建 2 及以前的行为：一直开着）。不认识的旧值也回落到静音音频，
@@ -19,7 +18,7 @@ enum KeepAliveMethod: String, CaseIterable {
     case liveActivities = "liveActivities"
 
     /// 静音音频腿：静音音频方式一直跑；选实时活动时也一起跑
-    ///（StikDebug 选实时活动时静音音频仍一起跑，不是纯替代）。
+    ///（选实时活动时静音音频仍一起跑，不是纯替代）。
     var runsAudio: Bool { self == .silentAudio || self == .liveActivities }
 
     /// 后台定位腿：只在选了后台定位时跑，还要系统给「始终」授权

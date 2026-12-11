@@ -1,10 +1,9 @@
 // SPDX-FileCopyrightText: 2026 CabinPlay.org
 // SPDX-License-Identifier: AGPL-3.0-only
 //
-// 后台定位腿（0.1.9 构建 3，从 StikDebug 的 BackgroundLocationManager
-// 搬过来）：CLLocationManager 常驻后台，精度 3 公里、距离过滤拉到
-// 最大——管理器跑着就行，几乎不真的取定位，只靠它撑住 `location`
-// 后台模式，让会话在回桌面/锁屏后不被系统挂起。
+// 后台定位腿（0.1.9 构建 3）：CLLocationManager 常驻后台，精度
+// 3 公里、距离过滤拉到最大——管理器跑着就行，几乎不真的取定位，
+// 只靠它撑住 `location` 后台模式，让会话在回桌面/锁屏后不被系统挂起。
 //
 // 与静音音频不同的是这条腿要「始终」定位授权：方式在设置页一切换
 // 就当场申请（requestAuthorization），不等到会话开始。授权结果经
@@ -43,7 +42,7 @@ final class BackgroundLocationKeepAlive: NSObject, CLLocationManagerDelegate {
     override init() {
         super.init()
         manager.delegate = self
-        // 3 公里精度＋最大距离过滤：StikDebug 同款，管理器跑着就行，
+        // 3 公里精度＋最大距离过滤：管理器跑着就行，
         // 几乎不取定位（定位只在后台保活时用，不记录位置、不上传）。
         manager.desiredAccuracy = kCLLocationAccuracyThreeKilometers
         manager.distanceFilter = .greatestFiniteMagnitude

@@ -1,13 +1,15 @@
 // SPDX-FileCopyrightText: 2026 CabinPlay.org
 // SPDX-License-Identifier: AGPL-3.0-only
 //
-// 实时活动腿（0.1.9 构建 3，从 StikDebug 的 KeepAliveLiveActivity
-// 搬过来）：会话在跑时切后台，锁屏和灵动岛上显示一个连接状态卡
-// （CabinPlay · 已连接 / 正在连接…），回前台自动收掉。
+// 实时活动腿（0.1.9 构建 3）：会话在跑时切后台，锁屏和灵动岛上
+// 显示一个连接状态卡（CabinPlay · 已连接 / 正在连接…），回前台
+// 自动收掉。
 //
-// 呈现时机照 StikDebug 的做法：willResignActive 时才现（App 还在
-// 前台时不占地方），willEnterForeground 时收掉。静音音频那条腿照
-// 常一起跑（StikDebug 选实时活动时也是两条腿并行）。状态由会话
+// 呈现时机：willResignActive 时才现（App 还在前台时不占地方），
+// willEnterForeground 时收掉；didBecomeActive 时也要收——来电话、
+// 拉控制中心这种短暂切走不会进后台，回来只发 didBecomeActive，
+// 不补这一个卡片会赖在灵动岛和锁屏上（0.2.0 构建 3 修）。
+// 静音音频那条腿照常一起跑（选实时活动时两条腿并行）。状态由会话
 // 在控制连接连上时调 update(connected:) 刷新。
 //
 // 主线程专用（通知都走 .main 队列；ActivityKit 的 request/update/end
@@ -32,6 +34,10 @@ final class KeepAliveLiveActivity {
                 self?.present()
             },
             center.addObserver(forName: UIApplication.willEnterForegroundNotification,
+                               object: nil, queue: .main) { [weak self] _ in
+                self?.end()
+            },
+            center.addObserver(forName: UIApplication.didBecomeActiveNotification,
                                object: nil, queue: .main) { [weak self] _ in
                 self?.end()
             },
