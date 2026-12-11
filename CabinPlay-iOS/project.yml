@@ -35,6 +35,7 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGN_STYLE: Automatic
     dependencies:
+      - target: KeepAliveWidget
       - sdk: Network.framework
       - sdk: NetworkExtension.framework
       - sdk: CoreLocation.framework
@@ -45,6 +46,29 @@ targets:
       - sdk: Security.framework
       - sdk: UIKit.framework
       - sdk: UniformTypeIdentifiers.framework
+      - sdk: ActivityKit.framework
+
+  # 实时活动小组件（0.1.9 构建 3）：Widget Extension 目标，锁屏与
+  # 灵动岛上显示连接状态。属性文件与 App 目标共用（单列进来），
+  # 视图文件只在扩展里。App 目标依赖它，扩展随包进 PlugIns。
+  KeepAliveWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: KeepAliveWidget
+        excludes:
+          - Info.plist
+      - path: CabinPlay/KeepAliveActivityAttributes.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: top.cabinplay.yyds.KeepAliveWidget
+        INFOPLIST_FILE: KeepAliveWidget/Info.plist
+        CODE_SIGN_STYLE: Automatic
+        TARGETED_DEVICE_FAMILY: "1,2"
+    dependencies:
+      - sdk: WidgetKit.framework
+      - sdk: ActivityKit.framework
+      - sdk: SwiftUI.framework
 
   # 单元测试：CarLinkFlow 是纯逻辑（不依赖 SwiftUI/网络），最值得先测住。
   # 方案写死带测试目标：流水线里 xcodebuild test 靠它才知道测谁（2026-12-04
