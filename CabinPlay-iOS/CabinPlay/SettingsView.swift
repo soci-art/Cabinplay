@@ -353,30 +353,37 @@ struct SettingsView: View {
 
     /// 单选行：整行可点（点按区是整框，不只文字），选中的一行右边
     /// 打落日橙对勾。点一行就切到那一种方式，立即生效。
+    /// 整行可点要两件一起做，缺一不可（2026-12-11 实锤：只加
+    /// contentShape、没撑满宽，照样只有点字才行）：Button 本体
+    /// `.frame(maxWidth: .infinity)` 把框撑满行宽，
+    /// `.contentShape(Rectangle())` 把整框划成可点区；上下 11 磅
+    /// 留白包在 label 里，不然留白条也点不到。别用 row{} 包这行——
+    /// 它的留白在 Button 外面。
     private func keepAliveRow(method: KeepAliveMethod,
                               title: String, subtitle: String) -> some View {
-        row {
-            Button {
-                selectKeepAliveMethod(method)
-            } label: {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(title)
-                        Text(subtitle)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    if keepAliveMethod == method.rawValue {
-                        Image(systemName: "checkmark")
-                            .fontWeight(.semibold)
-                            .foregroundStyle(Color.sunsetAccent)
-                    }
+        Button {
+            selectKeepAliveMethod(method)
+        } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                    Text(subtitle)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                if keepAliveMethod == method.rawValue {
+                    Image(systemName: "checkmark")
+                        .fontWeight(.semibold)
+                        .foregroundStyle(Color.sunsetAccent)
                 }
             }
-            .buttonStyle(.plain)
+            .padding(.vertical, 11)
             .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
     }
 
     private func selectKeepAliveMethod(_ method: KeepAliveMethod) {
